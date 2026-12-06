@@ -149,11 +149,19 @@ class EngineView(context: Context) : ViewGroup(context) {
                     "password" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                     else -> InputType.TYPE_CLASS_TEXT
                 }
-                setPadding(dp(12),dp(8),dp(12),dp(8))
+                val inset=if(style.paddingDp>0f) dp(style.paddingDp) else dp(12)
+                setPadding(inset,dp(8),inset,dp(8))
             }
         }
         if(view is android.widget.TextView) view.setTextColor(style.color ?: Color.rgb(32,33,36))
-        style.backgroundColor?.let { view.setBackgroundColor(it) }
+        if(style.backgroundColor!=null || style.borderWidthDp>0f || style.borderRadiusDp>0f) {
+            val drawable=GradientDrawable()
+            drawable.setColor(style.backgroundColor ?: Color.WHITE)
+            if(style.borderWidthDp>0f) drawable.setStroke(dp(style.borderWidthDp).coerceAtLeast(1),style.borderColor ?: Color.LTGRAY)
+            drawable.cornerRadius=dp(style.borderRadiusDp).toFloat()
+            view.background=drawable
+        }
+        view.alpha=style.opacity.coerceIn(0f,1f)
         if(view is EditText) {
             controlValues[node]=view.text.toString()
             view.addTextChangedListener(object:TextWatcher {
@@ -239,7 +247,7 @@ class EngineView(context: Context) : ViewGroup(context) {
                         val paint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                             color=applyOpacity(style.color ?: Color.rgb(35,39,45),style.opacity)
                             textSize=(style.fontSizeSp ?: 16f)*scaledDensity
-                            typeface=Typeface.create(Typeface.DEFAULT,when {
+                            typeface=Typeface.create(item.style.fontFamily ?: "sans-serif",when {
                                 style.bold && style.italic -> Typeface.BOLD_ITALIC
                                 style.bold -> Typeface.BOLD
                                 style.italic -> Typeface.ITALIC
@@ -271,7 +279,7 @@ class EngineView(context: Context) : ViewGroup(context) {
                     val w=requested.coerceIn(1,contentWidth).coerceAtMost(limit.coerceAtLeast(1))
                     val h=style.heightDp?.let { dp(it) } ?: if(item.view is EditText) dp(48) else dp(44)
                     y+=dp(style.marginTopDp).toFloat()
-                    val left=paddingLeft+if(style.align=="center" || style.justifyContent=="center") ((contentWidth-w)/2f) else 0f
+                    val left=paddingLeft+if(style.align=="center" || style.alignItems=="center" || style.justifyContent=="center") ((contentWidth-w)/2f) else 0f
                     val rect=RectF(left,y,left+w,y+h)
                     result += ControlLayout(item,rect)
                     item.view.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY))
