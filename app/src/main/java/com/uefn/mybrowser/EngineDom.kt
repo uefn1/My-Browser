@@ -100,8 +100,7 @@ object CssEngine {
 
     fun matches(e: DomElement, selector: String): Boolean {
         if (selector.isBlank()) return false
-        val tokens = Regex("([^\\\\s>]+)|>").findAll(selector.trim()).map { it.value }.toList()
-        if (tokens.isEmpty()) return false
+        val tokens = selector.trim().replace(">", " > ").split(Regex("\\s+")).filter { it.isNotEmpty() }
         val compounds = mutableListOf<String>()
         val relations = mutableListOf<Char>()
         var pending = ' '
@@ -113,32 +112,31 @@ object CssEngine {
                 pending = ' '
             }
         }
+        if (compounds.isEmpty()) return false
         fun matchAt(node: DomElement?, index: Int): Boolean {
             if (node == null || !matchesCompound(node, compounds[index])) return false
             if (index == 0) return true
-            return if (relations[index-1] == '>') matchAt(node.parentElement, index-1)
-            else {
-                var ancestor = node.parentElement
-                while (ancestor != null) {
-                    if (matchAt(ancestor, index-1)) return true
-                    ancestor = ancestor.parentElement
-                }
-                false
+            if (relations[index - 1] == '>') return matchAt(node.parentElement, index - 1)
+            var ancestor = node.parentElement
+            while (ancestor != null) {
+                if (matchAt(ancestor, index - 1)) return true
+                ancestor = ancestor.parentElement
             }
+            return false
         }
-        return matchAt(e, compounds.last())
+        return matchAt(e, compounds.lastIndex)
     }
 
     private fun matchesCompound(e: DomElement, selector: String): Boolean {
         if (selector.contains(':')) return false
-        val tag = Regex("^[A-Za-z][A-Za-z0-9_-]*|^\\\\*").find(selector)?.value ?: "*"
+        val tag = Regex("^[A-Za-z][A-Za-z0-9_-]*|^\\*").find(selector)?.value ?: "*"
         if (tag != "*" && tag.lowercase() != e.tagName) return false
         val id = Regex("#([A-Za-z0-9_-]+)").find(selector)?.groupValues?.get(1)
         if (id != null && e.getAttribute("id") != id) return false
-        val classes = Regex("\\\\.([A-Za-z0-9_-]+)").findAll(selector).map { it.groupValues[1] }
-        val actual = e.getAttribute("class").orEmpty().split(Regex("\\\\s+")).toSet()
+        val classes = Regex("\\.([A-Za-z0-9_-]+)").findAll(selector).map { it.groupValues[1] }
+        val actual = e.getAttribute("class").orEmpty().split(Regex("\\s+")).toSet()
         if (!classes.all { it in actual }) return false
-        val attrs = Regex("\\\\[([A-Za-z_:][-A-Za-z0-9_:.]*)(?:\\\\s*=\\\\s*['\\\"]?([^'\\\"\\\\]]+)['\\\"]?)?\\\\]").findAll(selector)
+        val attrs = Regex("\\[([A-Za-z_:][-A-Za-z0-9_:.]*)(?:\\s*=\\s*['\"]?([^'\"]+)['\"]?)?\\]").findAll(selector)
         for (match in attrs) {
             val name = match.groupValues[1].lowercase()
             if (!e.hasAttribute(name)) return false
