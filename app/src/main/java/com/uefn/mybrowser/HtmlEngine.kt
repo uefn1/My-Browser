@@ -14,10 +14,22 @@ object HtmlEngine {
             try { externalText(URLResolver.resolve(baseUrl,href))?.let { text -> css.append(text).append('\n') } } catch(_:Exception) {}
         }
         val document=BrowserDocument(root,title)
-        root.descendants().filter { it.tagName=="script" }.take(24).toList().forEach { script ->
-            val code=script.getAttribute("src")?.let { src -> try { externalText(URLResolver.resolve(baseUrl,src)) } catch(_:Exception){ null } } ?: script.getTextContent()
-            if (!code.isNullOrBlank() && code.length<=500_000) try { BrowserScriptEngine.execute(code,document) } catch(_:Exception) {}
+        root.descendants().filter { it.tagName=="script" }.take(40).toList().forEach { script ->
+            val type=script.getAttribute("type").orEmpty().substringBefore(';').trim().lowercase()
+            val executableTypes=setOf("", "text/javascript", "application/javascript", "application/x-javascript",
+                "text/ecmascript", "application/ecmascript", "module")
+            if(type !in executableTypes) return@forEach
+            val source=script.getAttribute("src")
+            val code=if(!source.isNullOrBlank()) {
+                try { externalText(URLResolver.resolve(baseUrl,source)) } catch(_:Exception){ null }
+            } else script.getTextContent()
+            if (!code.isNullOrBlank() && code.length<=1_000_000) {
+                try { BrowserScriptEngine.execute(code,document) } catch(_:Exception) {}
+            }
         }
+        // Run listeners after all synchronous page scripts have completed.
+        try { BrowserScriptEngine.dispatchEvent(document,document.getDocumentElement(),"DOMContentLoaded") } catch(_:Exception) {}
+        try { BrowserScriptEngine.dispatchEvent(document,document.body,"load") } catch(_:Exception) {}
         return EnginePage(url, document.title.ifBlank { title }, document, CssEngine.parse(css.toString()), baseUrl)
     }
 
