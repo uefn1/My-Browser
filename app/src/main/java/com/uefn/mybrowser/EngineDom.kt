@@ -156,7 +156,11 @@ data class CssStyle(
     var align: String = "left",
     var marginTopDp: Float = 0f,
     var marginBottomDp: Float = 8f,
+    var marginLeftDp: Float = 0f,
+    var marginRightDp: Float = 0f,
     var paddingDp: Float = 0f,
+    var paddingLeftDp: Float = 0f,
+    var paddingRightDp: Float = 0f,
     var displayNone: Boolean = false,
     var visibilityHidden: Boolean = false,
     var display: String? = null,
@@ -676,8 +680,18 @@ object CssEngine {
                 "text-align" -> s.align = lower
                 "margin-top" -> parseLength(v, 0f)?.let { s.marginTopDp = it }
                 "margin-bottom" -> parseLength(v, 0f)?.let { s.marginBottomDp = it }
-                "margin" -> parseBoxLengths(v)?.let { s.marginTopDp = it[0]; s.marginBottomDp = it[2] }
-                "padding" -> parseBoxLengths(v)?.let { s.paddingDp = it[0] }
+                "margin-left" -> parseLength(v, 0f)?.let { s.marginLeftDp = it }
+                "margin-right" -> parseLength(v, 0f)?.let { s.marginRightDp = it }
+                "margin" -> parseBoxLengths(v)?.let {
+                    s.marginTopDp = it[0]; s.marginRightDp = it[1]
+                    s.marginBottomDp = it[2]; s.marginLeftDp = it[3]
+                }
+                "padding-top" -> parseLength(v, 0f)?.let { s.paddingDp = it }
+                "padding-left" -> parseLength(v, 0f)?.let { s.paddingLeftDp = it }
+                "padding-right" -> parseLength(v, 0f)?.let { s.paddingRightDp = it }
+                "padding" -> parseBoxLengths(v)?.let {
+                    s.paddingDp = it[0]; s.paddingRightDp = it[1]; s.paddingLeftDp = it[3]
+                }
                 "display" -> { s.display = lower; s.displayNone = lower == "none" }
                 "visibility" -> s.visibilityHidden = lower == "hidden" || lower == "collapse"
                 "line-height" -> {
