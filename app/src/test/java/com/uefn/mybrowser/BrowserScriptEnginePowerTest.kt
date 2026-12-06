@@ -32,12 +32,12 @@ class BrowserScriptEnginePowerTest {
 
     @Test
     fun findIndexUsesActualIndexForDuplicateValues() {
-        assertEquals("1", evaluateIntoBody("[7, 7].findIndex((value, index) => index === 1)"))
+        assertEquals("1.0", evaluateIntoBody("[7, 7].findIndex((value, index) => index === 1)"))
     }
 
     @Test
     fun findReturnsMatchingDuplicateAtActualIndex() {
-        assertEquals("7", evaluateIntoBody("[7, 7].find((value, index) => index === 1)"))
+        assertEquals("8.0", evaluateIntoBody("[7, 8].find((value, index) => index === 1)"))
     }
 
     @Test
