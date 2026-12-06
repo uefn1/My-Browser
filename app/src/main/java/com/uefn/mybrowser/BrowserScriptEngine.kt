@@ -47,6 +47,36 @@ object BrowserScriptEngine {
 
     private val environments = WeakHashMap<BrowserDocument, Environment>()
     private val listeners = WeakHashMap<DomElement, MutableMap<String, MutableList<Any?>>>()
+
+    // Reusable compiler front-end output. This is a tokenized intermediate
+    // representation, not native machine code or a V8-compatible JIT.
+    private data class CompiledScript(val tokens: List<Token>, var executions: Int = 0)
+    private val compiledScripts = object : LinkedHashMap<String, CompiledScript>(32, 0.75f, true) {}
+    private var compiledSourceChars = 0
+    private const val MAX_COMPILED_SCRIPTS = 128
+    private const val MAX_COMPILED_SOURCE_CHARS = 4 * 1024 * 1024
+    private const val MAX_CACHEABLE_SCRIPT_CHARS = 256 * 1024
+
+    private fun compile(source: String): CompiledScript {
+        if (source.length > MAX_CACHEABLE_SCRIPT_CHARS) return CompiledScript(Lexer(source).scan())
+        val cached = compiledScripts[source]
+        if (cached != null) {
+            cached.executions++
+            return cached
+        }
+        val result = CompiledScript(Lexer(source).scan(), 1)
+        compiledScripts[source] = result
+        compiledSourceChars += source.length
+        while (compiledScripts.size > MAX_COMPILED_SCRIPTS ||
+            compiledSourceChars > MAX_COMPILED_SOURCE_CHARS) {
+            val eldest = compiledScripts.entries.iterator()
+            if (!eldest.hasNext()) break
+            val entry = eldest.next()
+            compiledSourceChars -= entry.key.length
+            eldest.remove()
+        }
+        return result
+    }
     private val timerExecutor = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "mybrowser-js-timers").apply { isDaemon = true }
     }
@@ -86,7 +116,7 @@ object BrowserScriptEngine {
     fun execute(source: String, document: BrowserDocument) {
         if (source.length > 2_000_000) return
         val env = environments.getOrPut(document) { createEnvironment(document) }
-        Parser(Lexer(source).scan(), env).program()
+        Parser(compile(source).tokens, env).program()
     }
 
     @Synchronized
@@ -103,7 +133,7 @@ object BrowserScriptEngine {
         val inline = target.getAttribute("on" + type)
         if (!inline.isNullOrBlank()) {
             val env = environments.getOrPut(document) { createEnvironment(document) }
-            Parser(Lexer(inline).scan(), env).program()
+            Parser(compile(inline).tokens, env).program()
         }
         return !event.defaultPrevented
     }
@@ -1139,12 +1169,12 @@ object BrowserScriptEngine {
         }
 
         private fun runProgram(source: String, env: Environment) {
-            Parser(Lexer(source).scan(), env).program()
+            Parser(compile(source).tokens, env).program()
         }
 
         private fun evaluateExpression(source: String, env: Environment): Any? {
             if (source.isBlank()) return Undefined
-            val parser = Parser(Lexer(source).scan(), env)
+            val parser = Parser(compile(source).tokens, env)
             return parser.resolve(parser.expression())
         }
 
