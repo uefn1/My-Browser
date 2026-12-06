@@ -1481,10 +1481,13 @@ object BrowserScriptEngine {
             return left
         }
 
+        // Exponentiation binds more tightly than a leading unary sign.
+        // This grammar also keeps exponentiation right-associative and permits
+        // a unary expression on the right (for example, 2 ** -2).
         private fun power(): Any? {
-            val left = unary()
+            val left = postfix()
             if (eat("**")) {
-                val right = power()
+                val right = unary()
                 return if (evaluating) binary(resolve(left), "**", resolve(right)) else Undefined
             }
             return left
