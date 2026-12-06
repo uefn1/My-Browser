@@ -39,6 +39,15 @@ object NetworkEngine {
         return fetch(url,RESOURCE_LIMIT).first
     }
 
+    fun fetchText(url:String):String {
+        require(url.startsWith("https://",true)||url.startsWith("http://",true))
+        val response=fetch(url,DOCUMENT_LIMIT)
+        val charsetName=response.second.substringAfter("charset=","").substringBefore(';').trim().trim('"')
+        val charset=try { if(charsetName.isBlank()) Charsets.UTF_8 else Charset.forName(charsetName) }
+            catch(_:Exception) { Charsets.UTF_8 }
+        return response.first.toString(charset)
+    }
+
     private fun fetch(address:String,maxBytes:Int):Triple<ByteArray,String,String> {
         val cached=cache[address]
         if(cached!=null && System.currentTimeMillis()-cached.storedAt<60_000L)
