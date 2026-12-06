@@ -17,14 +17,14 @@ object HtmlEngine {
         root.descendants().filter { it.tagName=="script" }.take(40).toList().forEach { script ->
             val type=script.getAttribute("type").orEmpty().substringBefore(';').trim().lowercase()
             val executableTypes=setOf("", "text/javascript", "application/javascript", "application/x-javascript",
-                "text/ecmascript", "application/ecmascript", "module")
+                "text/ecmascript", "application/ecmascript")
             if(type !in executableTypes) return@forEach
             val source=script.getAttribute("src")
             val code=if(!source.isNullOrBlank()) {
                 try { externalText(URLResolver.resolve(baseUrl,source)) } catch(_:Exception){ null }
             } else script.getTextContent()
             if (!code.isNullOrBlank() && code.length<=1_000_000) {
-                try { BrowserScriptEngine.execute(code,document) } catch(_:Exception) {}
+                try { BrowserScriptEngine.execute(code,document,baseUrl) } catch(_:Exception) {}
             }
         }
         // Run listeners after all synchronous page scripts have completed.
