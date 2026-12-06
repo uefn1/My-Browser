@@ -50,4 +50,24 @@ class BrowserScriptEnginePowerTest {
     fun parenthesizedNegativeBaseRemainsNegative() {
         assertEquals("4.0", evaluateIntoBody("(-2) ** 2"))
     }
+
+    @Test
+    fun indexOfUsesStrictObjectIdentity() {
+        assertEquals("-1", evaluateIntoBody("[{}].indexOf({})"))
+    }
+
+    @Test
+    fun indexOfHonorsFromIndex() {
+        assertEquals("2", evaluateIntoBody("[1, 2, 1].indexOf(1, 1)"))
+    }
+
+    @Test
+    fun includesUsesSameValueZeroForNaN() {
+        assertEquals("true", evaluateIntoBody("[NaN].includes(NaN)"))
+    }
+
+    @Test
+    fun includesHonorsNegativeFromIndex() {
+        assertEquals("true", evaluateIntoBody("[1, 2, 1].includes(1, -1)"))
+    }
 }
