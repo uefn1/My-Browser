@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Guard application source and Gradle declarations, not documentation.
-if grep -RInE '(^|[^[:alnum:]_])(WebView|WebViewClient|WebChromeClient)([^[:alnum:]_]|$)|androidx\\.webkit|org\\.chromium|com\\.google\\.android\\.webview|GeckoView' app/src app/*.gradle; then
-  echo "ERROR: embedded browser engine reference detected; this project must remain Chromium/WebView-free." >&2
+# The application must not depend on an external browser or JavaScript engine.
+if grep -RInE 'WebView|WebViewClient|WebChromeClient|androidx\.webkit|org\.chromium|com\.google\.android\.webview|GeckoView|org\.mozilla\.javascript|org\.mozilla:rhino' app/src app/*.gradle; then
+  echo "ERROR: external browser or JavaScript engine reference detected." >&2
   exit 1
 fi
 
@@ -13,9 +13,9 @@ test -f app/src/main/java/com/uefn/mybrowser/EngineDom.kt
 test -f app/src/main/java/com/uefn/mybrowser/BrowserScriptEngine.kt
 test -f app/src/main/java/com/uefn/mybrowser/EngineView.kt
 
-if ! grep -q "org.mozilla:rhino" app/build.gradle; then
-  echo "ERROR: expected independent Rhino JavaScript runtime dependency is missing." >&2
+if grep -q 'org.mozilla\|rhino' app/build.gradle app/proguard-rules.pro; then
+  echo "ERROR: external JavaScript runtime configuration remains." >&2
   exit 1
 fi
 
-echo "PASS: app uses the repository-owned browser pipeline; no Chromium/WebView engine reference found."
+echo "PASS: project-owned network, HTML, DOM, CSS, JavaScript and Canvas pipeline; no embedded browser/runtime."

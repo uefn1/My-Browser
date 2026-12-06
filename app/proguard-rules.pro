@@ -1,4 +1,4 @@
-# Keep the standalone JavaScript runtime and DOM bridge exposed to page scripts.
--keep class org.mozilla.javascript.** { *; }
+# Preserve the project-owned JavaScript interpreter and DOM bridge.
+-keep class com.uefn.mybrowser.BrowserScriptEngine { *; }
 -keep class com.uefn.mybrowser.BrowserDocument { public *; }
 -keep class com.uefn.mybrowser.DomElement { public *; }
