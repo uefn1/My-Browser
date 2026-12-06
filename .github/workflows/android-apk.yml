@@ -34,6 +34,8 @@ jobs:
           packages: platform-tools
       - name: Install Android platform
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Verify browser engine is independent of Chromium
+        run: bash scripts/verify-independent-engine.sh
       - name: Build debug APK
         run: gradle --no-daemon --parallel assembleDebug
       - name: Upload APK
