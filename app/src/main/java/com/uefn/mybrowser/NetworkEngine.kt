@@ -10,6 +10,7 @@ import java.net.URLConnection
 import java.nio.charset.Charset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
+import java.util.zip.InflaterInputStream
 
 object NetworkEngine {
     private data class CacheEntry(val bytes:ByteArray,val contentType:String,val finalUrl:String,val storedAt:Long)
@@ -44,14 +45,19 @@ object NetworkEngine {
         if(cached!=null && System.currentTimeMillis()-cached.storedAt<60_000L)
             return Triple(cached.bytes,cached.contentType,cached.finalUrl)
         val connection=URL(address).openConnection() as URLConnection
-        connection.connectTimeout=12_000; connection.readTimeout=20_000
-        connection.setRequestProperty("User-Agent","MyBrowser/3.0 (IndependentEngine)")
-        connection.setRequestProperty("Accept","text/html,application/xhtml+xml,text/css,image/avif,image/webp,image/*,*/*;q=0.8")
-        connection.setRequestProperty("Accept-Encoding","gzip")
+        connection.connectTimeout=20_000; connection.readTimeout=30_000
+        connection.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 MyBrowser/3.0")
+        connection.setRequestProperty("Accept","text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,image/svg+xml,*/*;q=0.8")
+        connection.setRequestProperty("Accept-Language","ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7")
+        connection.setRequestProperty("Accept-Encoding","gzip, deflate")
         connection.setRequestProperty("Connection","keep-alive")
         if(connection is HttpURLConnection) { connection.instanceFollowRedirects=true; connection.requestMethod="GET"; connection.connect() }
         val stream=if(connection is HttpURLConnection && connection.responseCode>=400) connection.errorStream ?: throw java.io.IOException("HTTP "+connection.responseCode) else connection.getInputStream()
-        val decoded=if(connection.contentEncoding.equals("gzip",true)) GZIPInputStream(stream) else stream
+        val decoded=when(connection.contentEncoding.orEmpty().lowercase()) {
+            "gzip" -> GZIPInputStream(stream)
+            "deflate" -> InflaterInputStream(stream)
+            else -> stream
+        }
         val output=ByteArrayOutputStream()
         decoded.use { input ->
             val buffer=ByteArray(16*1024); var total=0
