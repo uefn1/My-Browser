@@ -27,6 +27,19 @@ object BrowserScriptEngine {
         fun set(name: String, value: Any?) {
             if (values.containsKey(name) || parent == null) values[name] = value else parent.set(name, value)
         }
+        fun findOwner(name: String): Environment? {
+            if (values.containsKey(name)) return this
+            return parent?.findOwner(name)
+        }
+        fun isVisibleOwner(name: String, owner: Environment): Boolean {
+            var current: Environment? = this
+            while (current != null) {
+                if (current === owner) return current.values.containsKey(name)
+                if (current.values.containsKey(name)) return false
+                current = current.parent
+            }
+            return false
+        }
     }
     private class FunctionValue(val parameters: List<String>, val body: String, val closure: Environment)
     private class NativeFunction(val invoke: (List<Any?>) -> Any?)
@@ -59,7 +72,12 @@ object BrowserScriptEngine {
 
     // Baseline bytecode tier for hot numeric and numeric-comparison expressions.
     // Unsupported syntax and non-numeric operands fall back to the interpreter.
-    private data class NumericInstruction(val opcode: Int, val operand: Double = 0.0, val name: String = "")
+    private data class NumericInstruction(
+        val opcode: Int,
+        val operand: Double = 0.0,
+        val name: String = "",
+        var cachedEnvironment: Environment? = null
+    )
     private data class NumericProgram(val instructions: List<NumericInstruction>, val returnsBoolean: Boolean)
     private data class HotNumericEntry(var hits: Int = 0, var attempted: Boolean = false, var program: NumericProgram? = null)
     private val hotNumericExpressions = object : LinkedHashMap<String, HotNumericEntry>(32, 0.75f, true) {}
@@ -254,7 +272,12 @@ object BrowserScriptEngine {
                 0 -> stack[size++] = instruction.operand
                 9 -> {
                     // Only actual numeric values are specialized; coercion stays in the interpreter.
-                    val value = try { environment.get(instruction.name) } catch (_: IllegalStateException) { return null }
+                    var owner = instruction.cachedEnvironment
+                    if (owner == null || !environment.isVisibleOwner(instruction.name, owner)) {
+                        owner = environment.findOwner(instruction.name) ?: return null
+                        instruction.cachedEnvironment = owner
+                    }
+                    val value = owner.values[instruction.name]
                     if (value !is Number) return null
                     stack[size++] = value.toDouble()
                 }
