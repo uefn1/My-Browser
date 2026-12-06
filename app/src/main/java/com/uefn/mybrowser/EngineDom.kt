@@ -730,7 +730,7 @@ object CssEngine {
                 else if (c == '\\') escaped = true
                 else if (c == quote) quote = '\u0000'
             } else when (c) {
-                '"', '\\'' -> quote = c
+                '"', '\'' -> quote = c
                 '(' -> depth++
                 ')' -> {
                     depth--
