@@ -1,102 +1,1196 @@
 package com.uefn.mybrowser
 
-/** Project-owned JavaScript subset interpreter. No embedded JavaScript or browser engine. */
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.WeakHashMap
+
+/**
+ * A project-owned JavaScript interpreter for the browser's supported language subset.
+ * It deliberately does not load Chromium, WebView, Gecko or an external JS runtime.
+ */
 object BrowserScriptEngine {
-    private data class T(val s:String,val k:Int)
-    private object Undef
-    private class Env(val parent:Env?=null) {
-        val vars=linkedMapOf<String,Any?>()
-        fun get(k:String):Any?=if(vars.containsKey(k))vars[k] else parent?.get(k) ?: if(k=="undefined") Undef else error("ReferenceError: $k")
-        fun set(k:String,v:Any?){if(vars.containsKey(k)||parent==null)vars[k]=v else parent.set(k,v)}
-    }
-    private class Fn(val params:List<String>,val body:String,val env:Env)
-    private class Native(val f:(List<Any?>)->Any?)
-    private class Doc(val value:BrowserDocument)
-    private class Win(val value:BrowserDocument)
-    private class Ret(val value:Any?):RuntimeException()
-
-    fun execute(source:String,document:BrowserDocument) {
-        if(source.length>500_000)return
-        val env=Env()
-        env.vars["document"]=Doc(document);env.vars["window"]=Win(document)
-        env.vars["console"]=mapOf("log" to Native{Undef},"warn" to Native{Undef},"error" to Native{Undef})
-        env.vars["Math"]=mapOf("abs" to Native{kotlin.math.abs(num(it.firstOrNull()))},"floor" to Native{kotlin.math.floor(num(it.firstOrNull()))},"ceil" to Native{kotlin.math.ceil(num(it.firstOrNull()))},"round" to Native{kotlin.math.round(num(it.firstOrNull()))})
-        Parser(Lexer(source).scan(),env).program()
-    }
-    private fun prop(o:Any?,k:String):Any?=when(o){
-        is Doc->when(k){"title"->o.value.title;"body"->o.value.body;"documentElement"->o.value.getDocumentElement();"getElementById"->Native{ o.value.getElementById(str(it.firstOrNull())) };"querySelector"->Native{o.value.querySelector(str(it.firstOrNull()))};"querySelectorAll"->Native{o.value.querySelectorAll(str(it.firstOrNull()))};"getElementsByTagName"->Native{o.value.getElementsByTagName(str(it.firstOrNull()))};"getElementsByClassName"->Native{o.value.getElementsByClassName(str(it.firstOrNull()))};"getElementsByName"->Native{o.value.getElementsByName(str(it.firstOrNull()))};"createElement"->Native{o.value.createElement(str(it.firstOrNull()))};"createTextNode"->Native{o.value.createTextNode(str(it.firstOrNull()))};else->Undef}
-        is Win->when(k){"document"->Doc(o.value);"window"->o;else->Undef}
-        is DomElement->when(k){"tagName"->o.tagName.uppercase();"textContent","innerText"->o.getTextContent();"innerHTML"->o.getInnerHTML();"id","className"->o.getAttribute(if(k=="className")"class" else k).orEmpty();"children","childNodes"->o.children;"parentElement","parentNode"->o.parentElement?:Undef;"firstElementChild","firstChild"->o.children.firstOrNull()?:Undef;"lastElementChild","lastChild"->o.children.lastOrNull()?:Undef;"nextElementSibling","nextSibling"->o.parentElement?.children?.let{list->val n=list.indexOf(o);list.getOrNull(n+1)}?:Undef;"previousElementSibling","previousSibling"->o.parentElement?.children?.let{list->val n=list.indexOf(o);list.getOrNull(n-1)}?:Undef;"appendChild"->Native{(it.firstOrNull() as? DomElement)?.let(o::appendChild)};"insertBefore"->Native{if(it.isNotEmpty())o.insertBefore(it[0] as DomElement,it.getOrNull(1) as? DomElement)};"removeChild"->Native{(it.firstOrNull() as? DomElement)?.let(o::removeChild)};"remove"->Native{o.remove();Undef};"hasAttribute"->Native{o.hasAttribute(str(it.firstOrNull()))};"setAttribute"->Native{if(it.size>1)o.setAttribute(str(it[0]),str(it[1]));Undef};"getAttribute"->Native{o.getAttribute(str(it.firstOrNull()))?:null};"removeAttribute"->Native{o.removeAttribute(str(it.firstOrNull()));Undef};"querySelector"->Native{ o.descendants().firstOrNull{e->CssEngine.matches(e,str(it.firstOrNull()))} };"querySelectorAll"->Native{o.descendants().filter{e->CssEngine.matches(e,str(it.firstOrNull()))}.toList()};"getElementsByTagName"->Native{o.descendants().filter{e->e.tagName==str(it.firstOrNull()).lowercase()}.toList()};"getElementsByClassName"->Native{val cls=str(it.firstOrNull());o.descendants().filter{e->cls in e.getAttribute("class").orEmpty().split(Regex("\\s+"))}.toList()};else->o.getAttribute(k)?:Undef}
-        is Map<*,*>->o[k]?:Undef
-        is List<*>->when(k){"length"->o.size;"join"->Native{o.joinToString(str(it.firstOrNull()?:","),transform=::str)};"push"->Native{(o as? MutableList<Any?>)?.addAll(it);o.size};else->k.toIntOrNull()?.let(o::getOrNull)?:Undef}
-        is String->if(k=="length")o.length else Undef
-        else->Undef
-    }
-    @Suppress("UNCHECKED_CAST") private fun put(o:Any?,k:String,v:Any?){when(o){
-        is Doc->if(k=="title")o.value.title=str(v)
-        is DomElement->when(k){"textContent"->o.setTextContent(str(v));"innerHTML"->o.setInnerHTML(str(v));"id","className"->o.setAttribute(if(k=="className")"class" else k,str(v));else->o.setAttribute(k,str(v))}
-        is MutableMap<*,*>->(o as MutableMap<String,Any?>)[k]=v
-    }}
-    private fun num(v:Any?):Double=when(v){null->0.0;Undef->Double.NaN;is Number->v.toDouble();is Boolean->if(v)1.0 else 0.0;else->str(v).toDoubleOrNull()?:Double.NaN}
-    private fun str(v:Any?):String=when(v){null->"null";Undef->"undefined";is String->v;is DomElement->"[object HTMLElement]";is Map<*,*>->"[object Object]";else->v.toString()}
-    private fun truth(v:Any?)=when(v){null,Undef,false->false;is Number->v.toDouble()!=0.0;is String->v.isNotEmpty();else->true}
-    private fun bin(a:Any?,op:String,b:Any?):Any?=when(op){"+"->if(a is String||b is String)str(a)+str(b)else num(a)+num(b);"-"->num(a)-num(b);"*"->num(a)*num(b);"/"->num(a)/num(b);"==" ,"==="->a==b;"!=","!=="->a!=b;">"->num(a)>num(b);"<"->num(a)<num(b);">="->num(a)>=num(b);"<="->num(a)<=num(b);else->Undef}
-
-    private class Lexer(private val s:String){
-        fun scan():List<T>{
-            val re=Regex("(?s)//[^\\n]*|/\\*.*?\\*/|\\s+|[A-Za-z_$][\\w$]*|[0-9]+(?:\\.[0-9]+)?|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|===|!==|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|/=|.")
-            return re.findAll(s).mapNotNull{m->val x=m.value;if(x.isBlank()||x.startsWith("//")||x.startsWith("/*"))null else T(x,when{ x.startsWith("\"")||x.startsWith("'")->2;x.first().isDigit()->1;x.first().isLetter()||x.first()=='_'||x.first()=='$'->0;else->3})}.toList()+T("<eof>",4)
+    private data class Token(val text: String, val kind: Int)
+    private object Undefined
+    private class Environment(val parent: Environment? = null) {
+        val values = linkedMapOf<String, Any?>()
+        fun get(name: String): Any? {
+            if (values.containsKey(name)) return values[name]
+            if (parent != null) return parent.get(name)
+            if (name == "undefined") return Undefined
+            throw IllegalStateException("ReferenceError: " + name)
+        }
+        fun set(name: String, value: Any?) {
+            if (values.containsKey(name) || parent == null) values[name] = value else parent.set(name, value)
         }
     }
-    private class Parser(private val ts:List<T>,private val env:Env){
-        var i=0;private fun at(s:String)=ts[i].s==s;private fun take()=ts[i++];private fun eat(vararg s:String)=if(ts[i].s in s){i++;true}else false
-        private fun need(s:String){check(eat(s)){"SyntaxError: expected $s"}}
-        private fun ident()=take().also{check(it.k==0){"Identifier expected"}}.s
-        fun program(){var count=0;while(ts[i].k!=4){check(++count<10000){"Statement limit"};statement()}}
-        private fun statement(){
-            when{
-                eat(";")->Unit
-                eat("let","const","var")-> {val n=ident();val v=if(eat("="))expr()else Undef;env.vars[n]=v;eat(";")}
-                eat("function")-> {val n=ident();val (ps,body)=functionBody();env.vars[n]=Fn(ps,body,env)}
-                eat("return")->throw Ret(if(at(";")||at("}")||ts[i].k==4)Undef else expr())
-                eat("if")-> {need("(");val c=expr();need(")");val y=blockSource();val n=if(eat("else"))blockSource()else null;if(truth(c))Parser(Lexer(y).scan(),env).program()else if(n!=null)Parser(Lexer(n).scan(),env).program()}
-                eat("{")-> {val body=StringBuilder();var depth=1;while(depth>0&&ts[i].k!=4){val x=take();if(x.s=="{")depth++;if(x.s=="}")depth--;if(depth>0)body.append(if(x.k==2)"'${x.s}'" else x.s).append(' ')};Parser(Lexer(body.toString()).scan(),env).program()}
-                else->{expr();eat(";")}
+    private class FunctionValue(val parameters: List<String>, val body: String, val closure: Environment)
+    private class NativeFunction(val invoke: (List<Any?>) -> Any?)
+    private class DocumentValue(val document: BrowserDocument)
+    private class WindowValue(val document: BrowserDocument)
+    private class StyleValue(val element: DomElement)
+    private class ClassListValue(val element: DomElement)
+    private class Reference(val name: String)
+    private class PropertyReference(val target: Any?, val name: String)
+    private class ReturnSignal(val result: Any?) : RuntimeException()
+    private class BreakSignal : RuntimeException()
+    private class ContinueSignal : RuntimeException()
+    private class EventValue(val type: String, val target: DomElement) {
+        var defaultPrevented = false
+        var propagationStopped = false
+    }
+
+    private val environments = WeakHashMap<BrowserDocument, Environment>()
+    private val listeners = WeakHashMap<DomElement, MutableMap<String, MutableList<Any?>>>()
+
+    @Synchronized
+    fun execute(source: String, document: BrowserDocument) {
+        if (source.length > 1_000_000) return
+        val env = environments.getOrPut(document) { createEnvironment(document) }
+        Parser(Lexer(source).scan(), env).program()
+    }
+
+    @Synchronized
+    fun dispatchEvent(document: BrowserDocument, target: DomElement, type: String): Boolean {
+        val event = EventValue(type, target)
+        val path = mutableListOf<DomElement>()
+        var current: DomElement? = target
+        while (current != null) { path += current; current = current.parentElement }
+        for (node in path) {
+            listeners[node]?.get(type)?.toList()?.forEach { invokeCallback(it, listOf(event), target) }
+            if (event.propagationStopped) break
+        }
+        val inline = target.getAttribute("on" + type)
+        if (!inline.isNullOrBlank()) {
+            val env = environments.getOrPut(document) { createEnvironment(document) }
+            Parser(Lexer(inline).scan(), env).program()
+        }
+        return !event.defaultPrevented
+    }
+
+    private fun createEnvironment(document: BrowserDocument): Environment {
+        val env = Environment()
+        val doc = DocumentValue(document)
+        val win = WindowValue(document)
+        env.values["document"] = doc
+        env.values["window"] = win
+        env.values["self"] = win
+        env.values["globalThis"] = win
+        env.values["console"] = mapOf(
+            "log" to NativeFunction { Undefined }, "info" to NativeFunction { Undefined },
+            "warn" to NativeFunction { Undefined }, "error" to NativeFunction { Undefined },
+            "debug" to NativeFunction { Undefined }
+        )
+        env.values["Math"] = mapOf(
+            "abs" to NativeFunction { kotlin.math.abs(number(it.firstOrNull())) },
+            "floor" to NativeFunction { kotlin.math.floor(number(it.firstOrNull())) },
+            "ceil" to NativeFunction { kotlin.math.ceil(number(it.firstOrNull())) },
+            "round" to NativeFunction { kotlin.math.floor(number(it.firstOrNull()) + 0.5) },
+            "trunc" to NativeFunction { number(it.firstOrNull()).toLong().toDouble() },
+            "max" to NativeFunction { it.map(::number).maxOrNull() ?: Double.NEGATIVE_INFINITY },
+            "min" to NativeFunction { it.map(::number).minOrNull() ?: Double.POSITIVE_INFINITY },
+            "pow" to NativeFunction { number(it.getOrNull(0)).pow(number(it.getOrNull(1))) },
+            "sqrt" to NativeFunction { kotlin.math.sqrt(number(it.firstOrNull())) },
+            "random" to NativeFunction { Math.random() }
+        )
+        env.values["JSON"] = mapOf(
+            "stringify" to NativeFunction { jsonStringify(it.firstOrNull()) },
+            "parse" to NativeFunction { jsonParse(string(it.firstOrNull())) }
+        )
+        env.values["parseInt"] = NativeFunction { args ->
+            val raw = string(args.firstOrNull()).trim()
+            val radix = (args.getOrNull(1) as? Number)?.toInt() ?: 10
+            raw.toLongOrNull(radix.coerceIn(2, 36))?.toDouble() ?: Double.NaN
+        }
+        env.values["parseFloat"] = NativeFunction { args ->
+            val raw = string(args.firstOrNull()).trim()
+            Regex("^[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?").find(raw)?.value?.toDoubleOrNull() ?: Double.NaN
+        }
+        env.values["isNaN"] = NativeFunction { number(it.firstOrNull()).isNaN() }
+        env.values["isFinite"] = NativeFunction { number(it.firstOrNull()).isFinite() }
+        env.values["Number"] = NativeFunction { number(it.firstOrNull()) }
+        env.values["String"] = NativeFunction { string(it.firstOrNull()) }
+        env.values["Boolean"] = NativeFunction { truthy(it.firstOrNull()) }
+        env.values["Array"] = mapOf("isArray" to NativeFunction { it.firstOrNull() is List<*> })
+        env.values["Object"] = mapOf(
+            "keys" to NativeFunction { args -> (args.firstOrNull() as? Map<*, *>)?.keys?.map(::string) ?: emptyList<String>() },
+            "values" to NativeFunction { args -> (args.firstOrNull() as? Map<*, *>)?.values?.toList() ?: emptyList<Any?>() }
+        )
+        env.values["setTimeout"] = NativeFunction { args -> invokeCallback(args.firstOrNull(), args.drop(2)); 0 }
+        env.values["clearTimeout"] = NativeFunction { Undefined }
+        return env
+    }
+
+    private fun number(value: Any?): Double = when (value) {
+        null -> 0.0
+        Undefined -> Double.NaN
+        is Number -> value.toDouble()
+        is Boolean -> if (value) 1.0 else 0.0
+        is String -> if (value.isBlank()) 0.0 else value.trim().toDoubleOrNull() ?: Double.NaN
+        else -> string(value).toDoubleOrNull() ?: Double.NaN
+    }
+
+    private fun string(value: Any?): String = when (value) {
+        null -> "null"
+        Undefined -> "undefined"
+        is String -> value
+        is Boolean, is Number -> value.toString()
+        is DomElement -> "[object HTMLElement]"
+        is Map<*, *> -> "[object Object]"
+        is List<*> -> value.joinToString(",") { if (it == null || it === Undefined) "" else string(it) }
+        else -> value.toString()
+    }
+
+    private fun truthy(value: Any?): Boolean = when (value) {
+        null, Undefined, false -> false
+        is Number -> value.toDouble() != 0.0 && !value.toDouble().isNaN()
+        is String -> value.isNotEmpty()
+        else -> true
+    }
+
+    private fun typeOf(value: Any?): String = when (value) {
+        Undefined -> "undefined"
+        null -> "object"
+        is Boolean -> "boolean"
+        is Number -> "number"
+        is String -> "string"
+        is FunctionValue, is NativeFunction -> "function"
+        else -> "object"
+    }
+
+    private fun binary(left: Any?, operator: String, right: Any?): Any? {
+        val a = number(left)
+        val b = number(right)
+        return when (operator) {
+            "+" -> if (left is String || right is String) string(left) + string(right) else a + b
+            "-" -> a - b
+            "*" -> a * b
+            "/" -> a / b
+            "%" -> a % b
+            "**" -> a.pow(b)
+            "==" -> looseEquals(left, right)
+            "===" -> strictEquals(left, right)
+            "!=" -> !looseEquals(left, right)
+            "!==" -> !strictEquals(left, right)
+            ">" -> if (left is String && right is String) left > right else a > b
+            "<" -> if (left is String && right is String) left < right else a < b
+            ">=" -> if (left is String && right is String) left >= right else a >= b
+            "<=" -> if (left is String && right is String) left <= right else a <= b
+            "in" -> when (right) {
+                is Map<*, *> -> right.containsKey(string(left))
+                is DomElement -> right.hasAttribute(string(left))
+                else -> false
+            }
+            else -> Undefined
+        }
+    }
+
+    private fun strictEquals(a: Any?, b: Any?): Boolean {
+        if (a === Undefined || b === Undefined) return a === b
+        if (a == null || b == null) return a == null && b == null
+        if (a is Number && b is Number) return a.toDouble() == b.toDouble()
+        if (a is String && b is String) return a == b
+        if (a is Boolean && b is Boolean) return a == b
+        return a === b
+    }
+
+    private fun looseEquals(a: Any?, b: Any?): Boolean {
+        if (strictEquals(a, b)) return true
+        if ((a == null || a === Undefined) && (b == null || b === Undefined)) return true
+        if (a is Boolean || b is Boolean) return number(a) == number(b)
+        if (a is Number && b is String || a is String && b is Number) return number(a) == number(b)
+        return false
+    }
+
+    private fun getProperty(target: Any?, name: String): Any? = when (target) {
+        is DocumentValue -> documentProperty(target.document, name)
+        is WindowValue -> when (name) {
+            "document" -> DocumentValue(target.document)
+            "window", "self", "globalThis" -> target
+            "location" -> mapOf("href" to "", "assign" to NativeFunction { Undefined })
+            "addEventListener" -> NativeFunction { args -> if (args.size > 1) addListener(target.document.getDocumentElement(), string(args[0]), args[1]); Undefined }
+            "removeEventListener" -> NativeFunction { args -> if (args.size > 1) removeListener(target.document.getDocumentElement(), string(args[0]), args[1]); Undefined }
+            "setTimeout" -> NativeFunction { args -> invokeCallback(args.firstOrNull(), args.drop(2)); 0 }
+            "clearTimeout" -> NativeFunction { Undefined }
+            "innerWidth", "outerWidth", "innerHeight", "outerHeight" -> 0
+            else -> Undefined
+        }
+        is DomElement -> elementProperty(target, name)
+        is StyleValue -> styleProperty(target.element, name)
+        is ClassListValue -> classListProperty(target.element, name)
+        is EventValue -> when (name) {
+            "type" -> target.type
+            "target", "currentTarget" -> target.target
+            "defaultPrevented" -> target.defaultPrevented
+            "preventDefault" -> NativeFunction { target.defaultPrevented = true; Undefined }
+            "stopPropagation" -> NativeFunction { target.propagationStopped = true; Undefined }
+            else -> Undefined
+        }
+        is Map<*, *> -> target[name] ?: Undefined
+        is List<*> -> listProperty(target, name)
+        is String -> stringProperty(target, name)
+        else -> Undefined
+    }
+
+    private fun documentProperty(document: BrowserDocument, name: String): Any? = when (name) {
+        "title" -> document.title
+        "body" -> document.body
+        "documentElement" -> document.getDocumentElement()
+        "readyState" -> "complete"
+        "URL", "documentURI" -> ""
+        "getElementById" -> NativeFunction { document.getElementById(string(it.firstOrNull())) }
+        "querySelector" -> NativeFunction { document.querySelector(string(it.firstOrNull())) }
+        "querySelectorAll" -> NativeFunction { document.querySelectorAll(string(it.firstOrNull())) }
+        "getElementsByTagName" -> NativeFunction { document.getElementsByTagName(string(it.firstOrNull())) }
+        "getElementsByClassName" -> NativeFunction { document.getElementsByClassName(string(it.firstOrNull())) }
+        "getElementsByName" -> NativeFunction { document.getElementsByName(string(it.firstOrNull())) }
+        "createElement" -> NativeFunction { document.createElement(string(it.firstOrNull())) }
+        "createTextNode" -> NativeFunction { document.createTextNode(string(it.firstOrNull())) }
+        "addEventListener" -> NativeFunction { args -> if (args.size > 1) addListener(document.getDocumentElement(), string(args[0]), args[1]); Undefined }
+        "removeEventListener" -> NativeFunction { args -> if (args.size > 1) removeListener(document.getDocumentElement(), string(args[0]), args[1]); Undefined }
+        "dispatchEvent" -> NativeFunction { args ->
+            val event = args.firstOrNull() as? EventValue
+            if (event != null) dispatchEvent(document, event.target, event.type)
+            true
+        }
+        else -> Undefined
+    }
+
+    private fun elementProperty(element: DomElement, name: String): Any? = when (name) {
+        "tagName", "nodeName" -> if (element.tagName.startsWith("#")) element.tagName else element.tagName.uppercase()
+        "localName" -> element.tagName
+        "nodeType" -> if (element.tagName == "#text") 3 else 1
+        "textContent", "innerText" -> element.getTextContent()
+        "innerHTML" -> element.getInnerHTML()
+        "outerHTML" -> element.serialize()
+        "id" -> element.getAttribute("id").orEmpty()
+        "className" -> element.getAttribute("class").orEmpty()
+        "classList" -> ClassListValue(element)
+        "style" -> StyleValue(element)
+        "value" -> element.getAttribute("value").orEmpty()
+        "name" -> element.getAttribute("name").orEmpty()
+        "type" -> element.getAttribute("type").orEmpty()
+        "href", "src", "alt", "title", "placeholder" -> element.getAttribute(name).orEmpty()
+        "checked", "selected", "disabled", "multiple", "required" -> element.hasAttribute(name)
+        "children" -> element.children.filter { it.tagName != "#text" }
+        "childNodes" -> element.children
+        "childElementCount" -> element.children.count { it.tagName != "#text" }
+        "parentElement", "parentNode" -> element.parentElement ?: Undefined
+        "firstElementChild" -> element.children.firstOrNull { it.tagName != "#text" } ?: Undefined
+        "firstChild" -> element.children.firstOrNull() ?: Undefined
+        "lastElementChild" -> element.children.lastOrNull { it.tagName != "#text" } ?: Undefined
+        "lastChild" -> element.children.lastOrNull() ?: Undefined
+        "nextElementSibling", "nextSibling" -> element.parentElement?.children?.let { siblings ->
+            val n = siblings.indexOf(element)
+            if (name == "nextElementSibling") siblings.drop(n + 1).firstOrNull { it.tagName != "#text" } else siblings.getOrNull(n + 1)
+        } ?: Undefined
+        "previousElementSibling", "previousSibling" -> element.parentElement?.children?.let { siblings ->
+            val n = siblings.indexOf(element)
+            if (name == "previousElementSibling") siblings.take(n).lastOrNull { it.tagName != "#text" } else siblings.getOrNull(n - 1)
+        } ?: Undefined
+        "attributes" -> element.attributes.toMap()
+        "dataset" -> element.attributes.filterKeys { it.startsWith("data-") }
+            .mapKeys { it.key.removePrefix("data-").split('-').mapIndexed { i, part -> if (i == 0) part else part.replaceFirstChar { c -> c.uppercase() } }.joinToString("") }
+        "appendChild" -> NativeFunction { (it.firstOrNull() as? DomElement)?.let(element::appendChild) }
+        "insertBefore" -> NativeFunction { args ->
+            if (args.isNotEmpty() && args[0] is DomElement) element.insertBefore(args[0] as DomElement, args.getOrNull(1) as? DomElement) else Undefined
+        }
+        "removeChild" -> NativeFunction { (it.firstOrNull() as? DomElement)?.let(element::removeChild) }
+        "replaceChild" -> NativeFunction { args ->
+            if (args.size > 1 && args[0] is DomElement && args[1] is DomElement) {
+                element.insertBefore(args[0] as DomElement, args[1] as DomElement)
+                element.removeChild(args[1] as DomElement)
+            }
+            args.getOrNull(1)
+        }
+        "remove" -> NativeFunction { element.remove(); Undefined }
+        "hasAttribute" -> NativeFunction { element.hasAttribute(string(it.firstOrNull())) }
+        "setAttribute" -> NativeFunction { args -> if (args.size > 1) element.setAttribute(string(args[0]), string(args[1])); Undefined }
+        "getAttribute" -> NativeFunction { element.getAttribute(string(it.firstOrNull())) }
+        "removeAttribute" -> NativeFunction { element.removeAttribute(string(it.firstOrNull())); Undefined }
+        "matches" -> NativeFunction { CssEngine.matches(element, string(it.firstOrNull())) }
+        "closest" -> NativeFunction { args ->
+            val selector = string(args.firstOrNull())
+            var node: DomElement? = element
+            while (node != null && !CssEngine.matches(node, selector)) node = node.parentElement
+            node ?: Undefined
+        }
+        "querySelector" -> NativeFunction { args -> element.descendants().firstOrNull { CssEngine.matches(it, string(args.firstOrNull())) } }
+        "querySelectorAll" -> NativeFunction { args -> element.descendants().filter { CssEngine.matches(it, string(args.firstOrNull())) }.toList() }
+        "getElementsByTagName" -> NativeFunction { args ->
+            val tag = string(args.firstOrNull()).lowercase()
+            element.descendants().filter { tag == "*" || it.tagName == tag }.toList()
+        }
+        "getElementsByClassName" -> NativeFunction { args ->
+            val classes = string(args.firstOrNull()).split(Regex("\\s+")).filter { it.isNotEmpty() }.toSet()
+            element.descendants().filter { node ->
+                val own = node.getAttribute("class").orEmpty().split(Regex("\\s+")).toSet()
+                classes.all { it in own }
+            }.toList()
+        }
+        "addEventListener" -> NativeFunction { args -> if (args.size > 1) addListener(element, string(args[0]), args[1]); Undefined }
+        "removeEventListener" -> NativeFunction { args -> if (args.size > 1) removeListener(element, string(args[0]), args[1]); Undefined }
+        "dispatchEvent" -> NativeFunction { args -> val event = args.firstOrNull() as? EventValue; if (event != null) dispatchEventForElement(element, event.type); true }
+        "focus", "blur", "click", "submit", "scrollIntoView" -> NativeFunction { Undefined }
+        else -> element.getAttribute(name) ?: Undefined
+    }
+
+    private fun styleProperty(element: DomElement, name: String): Any? {
+        if (name == "cssText") return element.getAttribute("style").orEmpty()
+        if (name == "setProperty") return NativeFunction { args -> updateStyle(element, string(args.getOrNull(0)), string(args.getOrNull(1))); Undefined }
+        if (name == "getPropertyValue") return NativeFunction { args -> readStyle(element, string(args.firstOrNull())) }
+        if (name == "removeProperty") return NativeFunction { args ->
+            val previous = readStyle(element, string(args.firstOrNull()))
+            updateStyle(element, string(args.firstOrNull()), null)
+            previous
+        }
+        return readStyle(element, kebab(name)) ?: Undefined
+    }
+
+    private fun classListProperty(element: DomElement, name: String): Any? {
+        val tokens = element.getAttribute("class").orEmpty().split(Regex("\\s+")).filter { it.isNotEmpty() }.toMutableSet()
+        fun save() { element.setAttribute("class", tokens.joinToString(" ")) }
+        return when (name) {
+            "length" -> tokens.size
+            "contains" -> NativeFunction { tokens.contains(string(it.firstOrNull())) }
+            "add" -> NativeFunction { args -> args.forEach { tokens.add(string(it)) }; save(); Undefined }
+            "remove" -> NativeFunction { args -> args.forEach { tokens.remove(string(it)) }; save(); Undefined }
+            "toggle" -> NativeFunction { args ->
+                val token = string(args.firstOrNull())
+                val force = args.getOrNull(1) as? Boolean
+                val shouldAdd = force ?: !tokens.contains(token)
+                if (shouldAdd) tokens.add(token) else tokens.remove(token)
+                save()
+                shouldAdd
+            }
+            "item" -> NativeFunction { tokens.elementAtOrNull(number(it.firstOrNull()).toInt()) }
+            "toString" -> NativeFunction { tokens.joinToString(" ") }
+            else -> Undefined
+        }
+    }
+
+    private fun readStyle(element: DomElement, property: String): String? {
+        val key = kebab(property)
+        return element.getAttribute("style").orEmpty().split(';').mapNotNull { declaration ->
+            val colon = declaration.indexOf(':')
+            if (colon <= 0) null else declaration.substring(0, colon).trim().lowercase() to declaration.substring(colon + 1).trim()
+        }.lastOrNull { it.first == key }?.second
+    }
+
+    private fun updateStyle(element: DomElement, property: String, value: String?) {
+        if (property == "cssText") {
+            element.setAttribute("style", value.orEmpty())
+            return
+        }
+        val key = kebab(property)
+        val declarations = linkedMapOf<String, String>()
+        element.getAttribute("style").orEmpty().split(';').forEach { declaration ->
+            val colon = declaration.indexOf(':')
+            if (colon > 0) declarations[declaration.substring(0, colon).trim().lowercase()] = declaration.substring(colon + 1).trim()
+        }
+        if (value == null || value.isEmpty()) declarations.remove(key) else declarations[key] = value
+        element.setAttribute("style", declarations.entries.joinToString("; ") { it.key + ": " + it.value })
+    }
+
+    private fun kebab(value: String): String = value.replace(Regex("([a-z0-9])([A-Z])"), "$1-$2").lowercase()
+
+    private fun listProperty(list: List<*>, name: String): Any? = when (name) {
+        "length" -> list.size
+        "push" -> NativeFunction { args ->
+            @Suppress("UNCHECKED_CAST")
+            val mutable = list as? MutableList<Any?>
+            mutable?.addAll(args)
+            mutable?.size ?: list.size
+        }
+        "pop" -> NativeFunction {
+            @Suppress("UNCHECKED_CAST")
+            val mutable = list as? MutableList<Any?>
+            if (mutable != null && mutable.isNotEmpty()) mutable.removeAt(mutable.lastIndex) else Undefined
+        }
+        "shift" -> NativeFunction {
+            @Suppress("UNCHECKED_CAST")
+            val mutable = list as? MutableList<Any?>
+            if (mutable != null && mutable.isNotEmpty()) mutable.removeAt(0) else Undefined
+        }
+        "unshift" -> NativeFunction { args ->
+            @Suppress("UNCHECKED_CAST")
+            val mutable = list as? MutableList<Any?>
+            if (mutable != null) mutable.addAll(0, args)
+            mutable?.size ?: list.size
+        }
+        "join" -> NativeFunction { args -> list.joinToString(string(args.firstOrNull() ?: ",")) { if (it == null || it === Undefined) "" else string(it) } }
+        "indexOf" -> NativeFunction { args -> list.indexOf(args.firstOrNull()) }
+        "includes" -> NativeFunction { args -> list.contains(args.firstOrNull()) }
+        "slice" -> NativeFunction { args -> sliceList(list, args.getOrNull(0), args.getOrNull(1)) }
+        "concat" -> NativeFunction { args -> list.toMutableList().apply { args.forEach { if (it is List<*>) addAll(it) else add(it) } } }
+        "reverse" -> NativeFunction {
+            @Suppress("UNCHECKED_CAST")
+            val mutable = list as? MutableList<Any?>
+            if (mutable != null) mutable.reverse()
+            mutable ?: list.reversed()
+        }
+        "map" -> NativeFunction { args -> list.mapIndexed { index, item -> invokeCallback(args.firstOrNull(), listOf(item, index, list)) } }
+        "filter" -> NativeFunction { args -> list.filterIndexed { index, item -> truthy(invokeCallback(args.firstOrNull(), listOf(item, index, list))) } }
+        "find" -> NativeFunction { args -> list.firstOrNull { truthy(invokeCallback(args.firstOrNull(), listOf(it, list.indexOf(it), list))) } ?: Undefined }
+        "some" -> NativeFunction { args -> list.any { truthy(invokeCallback(args.firstOrNull(), listOf(it, list.indexOf(it), list))) } }
+        "every" -> NativeFunction { args -> list.all { truthy(invokeCallback(args.firstOrNull(), listOf(it, list.indexOf(it), list))) } }
+        "forEach" -> NativeFunction { args -> list.forEachIndexed { index, item -> invokeCallback(args.firstOrNull(), listOf(item, index, list)) }; Undefined }
+        "reduce" -> NativeFunction { args ->
+            val callback = args.firstOrNull()
+            var accumulator = if (args.size > 1) args[1] else list.firstOrNull()
+            val start = if (args.size > 1) 0 else 1
+            for (index in start until list.size) accumulator = invokeCallback(callback, listOf(accumulator, list[index], index, list))
+            accumulator
+        }
+        "sort" -> NativeFunction {
+            @Suppress("UNCHECKED_CAST")
+            val mutable = list as? MutableList<Any?>
+            if (mutable != null) mutable.sortBy { string(it) }
+            mutable ?: list.sortedBy { string(it) }
+        }
+        else -> name.toIntOrNull()?.let { list.getOrNull(it) } ?: Undefined
+    }
+
+    private fun stringProperty(value: String, name: String): Any? = when (name) {
+        "length" -> value.length
+        "toLowerCase", "toLocaleLowerCase" -> NativeFunction { value.lowercase() }
+        "toUpperCase", "toLocaleUpperCase" -> NativeFunction { value.uppercase() }
+        "trim", "trimStart", "trimEnd" -> NativeFunction {
+            when (name) { "trimStart" -> value.trimStart(); "trimEnd" -> value.trimEnd(); else -> value.trim() }
+        }
+        "charAt" -> NativeFunction { value.getOrNull(number(it.firstOrNull()).toInt())?.toString() ?: "" }
+        "charCodeAt" -> NativeFunction { value.getOrNull(number(it.firstOrNull()).toInt())?.code ?: Double.NaN }
+        "indexOf" -> NativeFunction { args -> value.indexOf(string(args.firstOrNull()), number(args.getOrNull(1)).toInt().coerceAtLeast(0)) }
+        "lastIndexOf" -> NativeFunction { args -> value.lastIndexOf(string(args.firstOrNull())) }
+        "includes" -> NativeFunction { args -> value.contains(string(args.firstOrNull())) }
+        "startsWith" -> NativeFunction { args -> value.startsWith(string(args.firstOrNull()), number(args.getOrNull(1)).toInt().coerceAtLeast(0)) }
+        "endsWith" -> NativeFunction { args -> value.endsWith(string(args.firstOrNull())) }
+        "slice" -> NativeFunction { args -> sliceString(value, args.getOrNull(0), args.getOrNull(1)) }
+        "substring" -> NativeFunction { args ->
+            val a = number(args.getOrNull(0)).toInt().coerceIn(0, value.length)
+            val b = number(args.getOrNull(1) ?: value.length).toInt().coerceIn(0, value.length)
+            value.substring(minOf(a, b), maxOf(a, b))
+        }
+        "split" -> NativeFunction { args ->
+            val separator = args.firstOrNull()
+            if (separator == null || separator === Undefined) listOf(value)
+            else if (string(separator).isEmpty()) value.map { it.toString() }
+            else value.split(string(separator))
+        }
+        "replace" -> NativeFunction { args -> value.replace(string(args.getOrNull(0)), string(args.getOrNull(1))) }
+        "toString", "valueOf" -> NativeFunction { value }
+        else -> Undefined
+    }
+
+    private fun sliceList(list: List<*>, startValue: Any?, endValue: Any?): List<Any?> {
+        val start = normalizeIndex(startValue, list.size)
+        val end = normalizeIndex(endValue ?: list.size, list.size)
+        return list.subList(start.coerceAtMost(end), end)
+    }
+
+    private fun sliceString(value: String, startValue: Any?, endValue: Any?): String {
+        val start = normalizeIndex(startValue, value.length)
+        val end = normalizeIndex(endValue ?: value.length, value.length)
+        return value.substring(start.coerceAtMost(end), end)
+    }
+
+    private fun normalizeIndex(value: Any?, size: Int): Int {
+        val n = if (value == null || value === Undefined) 0 else number(value).toInt()
+        return if (n < 0) (size + n).coerceAtLeast(0) else n.coerceAtMost(size)
+    }
+
+    private fun invokeCallback(callback: Any?, args: List<Any?>, thisValue: Any? = Undefined): Any? = when (callback) {
+        is NativeFunction -> callback.invoke(args)
+        is FunctionValue -> {
+            val local = Environment(callback.closure)
+            local.values["this"] = thisValue
+            callback.parameters.forEachIndexed { index, name -> local.values[name] = args.getOrNull(index) ?: Undefined }
+            try {
+                Parser(Lexer(callback.body).scan(), local).program()
+                Undefined
+            } catch (result: ReturnSignal) {
+                result.result
             }
         }
-        private fun blockSource():String{if(!eat("{")){statement();return ""};val b=StringBuilder();var d=1;while(d>0&&ts[i].k!=4){val x=take();if(x.s=="{")d++;if(x.s=="}")d--;if(d>0)b.append(if(x.k==2)"'${x.s}'" else x.s).append(' ')};return b.toString()}
-        private fun functionBody():Pair<List<String>,String>{need("(");val ps=mutableListOf<String>();if(!at(")")){do{ps+=ident()}while(eat(","))};need(")");return ps to blockSource()}
-        private fun resolve(v:Any?):Any?=when(v){is Ref->env.get(v.name);is PropRef->prop(v.obj,v.key);else->v}
-        private fun expr():Any?=assign()
-        private fun assign():Any?{val left=logicOr();if(eat("=","+=","-=","*=","/=")){val op=ts[i-1].s;val v=resolve(assign());when(left){is Ref->env.set(left.name,if(op=="=")v else bin(env.get(left.name),op.dropLast(1),v));is PropRef->put(left.obj,left.key,if(op=="=")v else bin(prop(left.obj,left.key),op.dropLast(1),v))};return v};return left}
-        private data class Ref(val name:String);private data class PropRef(val obj:Any?,val key:String)
-        private fun logicOr():Any?{var a=logicAnd();while(eat("||")){val b=logicAnd();a=if(truth(resolve(a)))resolve(a) else resolve(b)};return a}
-        private fun logicAnd():Any?{var a=equality();while(eat("&&")){val b=equality();a=if(truth(resolve(a)))resolve(b) else resolve(a)};return a}
-        private fun equality():Any?{var a=compare();while(eat("==","!=","===","!==")){val o=ts[i-1].s;a=bin(resolve(a),o,resolve(compare()))};return a}
-        private fun compare():Any?{var a=term();while(eat(">","<",">=","<=")){val o=ts[i-1].s;a=bin(resolve(a),o,resolve(term()))};return a}
-        private fun term():Any?{var a=factor();while(eat("+","-")){val o=ts[i-1].s;a=bin(resolve(a),o,resolve(factor()))};return a}
-        private fun factor():Any?{var a=unary();while(eat("*","/","%")){val o=ts[i-1].s;a=bin(a,o,factor())};return a}
-        private fun unary():Any?{if(eat("!","-","+")){val o=ts[i-1].s;val v=resolve(unary());return when(o){"!"->!truth(v);"-"->-num(v);else->num(v)}};return postfix()}
-        private fun postfix():Any?{
-            var a=primary()
-            while(true)when{
-                eat(".")-> {val k=ident();a=PropRef(resolve(a),k)}
-                eat("[")-> {val k=str(resolve(expr()));need("]");a=PropRef(resolve(a),k)}
-                eat("(")-> {val args=mutableListOf<Any?>();if(!at(")")){do{args+=resolve(expr())}while(eat(","))};need(")");a=call(resolve(a),args)}
-                else->return a
+        else -> Undefined
+    }
+
+    private fun addListener(element: DomElement, type: String, callback: Any?) {
+        listeners.getOrPut(element) { linkedMapOf() }.getOrPut(type) { mutableListOf() }.add(callback)
+    }
+
+    private fun removeListener(element: DomElement, type: String, callback: Any?) {
+        listeners[element]?.get(type)?.remove(callback)
+    }
+
+    private fun dispatchEventForElement(element: DomElement, type: String) {
+        val event = EventValue(type, element)
+        var node: DomElement? = element
+        while (node != null) {
+            listeners[node]?.get(type)?.toList()?.forEach { invokeCallback(it, listOf(event), element) }
+            if (event.propagationStopped) break
+            node = node.parentElement
+        }
+    }
+
+    private fun jsonStringify(value: Any?): String = when (value) {
+        null, Undefined -> "null"
+        is String -> JSONObject.quote(value)
+        is Number, is Boolean -> value.toString()
+        is List<*> -> JSONArray().also { array -> value.forEach { array.put(jsonValue(it)) } }.toString()
+        is Map<*, *> -> JSONObject().also { obj -> value.forEach { (k, v) -> obj.put(string(k), jsonValue(v)) } }.toString()
+        else -> JSONObject.quote(string(value))
+    }
+
+    private fun jsonValue(value: Any?): Any = when (value) {
+        null, Undefined -> JSONObject.NULL
+        is Map<*, *> -> JSONObject().also { obj -> value.forEach { (k, v) -> obj.put(string(k), jsonValue(v)) } }
+        is List<*> -> JSONArray().also { array -> value.forEach { array.put(jsonValue(it)) } }
+        else -> value
+    }
+
+    private fun jsonParse(source: String): Any? {
+        val trimmed = source.trim()
+        return when {
+            trimmed.startsWith("{") -> fromJson(JSONObject(trimmed))
+            trimmed.startsWith("[") -> fromJson(JSONArray(trimmed))
+            else -> fromJson(org.json.JSONTokener(trimmed).nextValue())
+        }
+    }
+
+    private fun fromJson(value: Any?): Any? = when (value) {
+        JSONObject.NULL -> null
+        is JSONObject -> {
+            val result = linkedMapOf<String, Any?>()
+            value.keys().forEach { key -> result[key] = fromJson(value.get(key)) }
+            result
+        }
+        is JSONArray -> (0 until value.length()).map { fromJson(value.get(it)) }
+        else -> value
+    }
+
+    private class Lexer(private val source: String) {
+        private val operators = listOf(
+            "===", "!==", ">>>", "**=", "==", "!=", "<=", ">=", "++", "--",
+            "+=", "-=", "*=", "/=", "%=", "&&", "||", "??", "?.", "**",
+            "<<", ">>", "=>", "..."
+        )
+
+        fun scan(): List<Token> {
+            val result = mutableListOf<Token>()
+            var index = 0
+            while (index < source.length) {
+                val c = source[index]
+                if (c.isWhitespace()) { index++; continue }
+                if (source.startsWith("//", index)) {
+                    val end = source.indexOf('\n', index + 2)
+                    index = if (end < 0) source.length else end + 1
+                    continue
+                }
+                if (source.startsWith("/*", index)) {
+                    val end = source.indexOf("*/", index + 2)
+                    index = if (end < 0) source.length else end + 2
+                    continue
+                }
+                if (c == '"' || c == '\'') {
+                    val quote = c
+                    index++
+                    val value = StringBuilder()
+                    while (index < source.length && source[index] != quote) {
+                        if (source[index] == '\\' && index + 1 < source.length) {
+                            index++
+                            value.append(when (val escaped = source[index++]) {
+                                'n' -> '\n'; 'r' -> '\r'; 't' -> '\t'; 'b' -> '\b'
+                                'f' -> '\u000c'; 'v' -> '\u000b'; '0' -> '\u0000'
+                                else -> escaped
+                            })
+                        } else value.append(source[index++])
+                    }
+                    if (index < source.length) index++
+                    result += Token(value.toString(), 2)
+                    continue
+                }
+                if (c.code == 96) {
+                    index++
+                    val value = StringBuilder()
+                    while (index < source.length && source[index].code != 96) {
+                        if (source[index] == '\\' && index + 1 < source.length) index++
+                        value.append(source[index++])
+                    }
+                    if (index < source.length) index++
+                    result += Token(value.toString(), 2)
+                    continue
+                }
+                if (c.isDigit() || (c == '.' && index + 1 < source.length && source[index + 1].isDigit())) {
+                    val start = index
+                    if (source.startsWith("0x", index, true)) {
+                        index += 2
+                        while (index < source.length && source[index].digitToIntOrNull(16) != null) index++
+                        val raw = source.substring(start + 2, index)
+                        result += Token(raw.toLongOrNull(16)?.toDouble()?.toString() ?: "NaN", 1)
+                    } else {
+                        while (index < source.length && (source[index].isDigit() || source[index] == '.')) index++
+                        if (index < source.length && (source[index] == 'e' || source[index] == 'E')) {
+                            index++
+                            if (index < source.length && (source[index] == '+' || source[index] == '-')) index++
+                            while (index < source.length && source[index].isDigit()) index++
+                        }
+                        result += Token(source.substring(start, index), 1)
+                    }
+                    continue
+                }
+                if (c.isLetter() || c == '_' || c == '$') {
+                    val start = index++
+                    while (index < source.length && (source[index].isLetterOrDigit() || source[index] == '_' || source[index] == '$')) index++
+                    result += Token(source.substring(start, index), 0)
+                    continue
+                }
+                val operator = operators.firstOrNull { source.startsWith(it, index) }
+                if (operator != null) {
+                    result += Token(operator, 3)
+                    index += operator.length
+                } else {
+                    result += Token(c.toString(), 3)
+                    index++
+                }
+            }
+            result += Token("<eof>", 4)
+            return result
+        }
+    }
+
+    private class Parser(private val tokens: List<Token>, private val environment: Environment) {
+        private var index = 0
+        private var evaluating = true
+        private var statementCount = 0
+
+        private fun current(): Token = tokens.getOrElse(index) { Token("<eof>", 4) }
+        private fun at(text: String): Boolean = current().text == text
+        private fun take(): Token = current().also { if (index < tokens.size - 1) index++ }
+        private fun eat(vararg values: String): Boolean {
+            if (current().text in values) { index++; return true }
+            return false
+        }
+        private fun requireToken(value: String) {
+            check(eat(value)) { "SyntaxError: expected " + value + ", found " + current().text }
+        }
+        private fun identifier(): String {
+            val token = take()
+            check(token.kind == 0) { "SyntaxError: identifier expected" }
+            return token.text
+        }
+
+        fun program() {
+            while (current().kind != 4) {
+                check(++statementCount <= 50_000) { "Execution limit exceeded" }
+                statement()
             }
         }
-        private fun call(f:Any?,args:List<Any?>):Any?=when(f){
-            is Native->f.f(args)
-            is Fn->{val local=Env(f.env);f.params.forEachIndexed{n,k->local.vars[k]=args.getOrNull(n)?:Undef};try{Parser(Lexer(f.body).scan(),local).program();Undef}catch(r:Ret){r.value}}
-            else->throw IllegalArgumentException("TypeError: not callable")
+
+        private fun statement() {
+            when {
+                eat(";") -> Unit
+                eat("{") -> {
+                    val body = captureBlockBody()
+                    if (evaluating) runProgram(body, environment)
+                }
+                eat("let", "const", "var") -> {
+                    do {
+                        val name = identifier()
+                        val value = if (eat("=")) resolve(expression()) else Undefined
+                        if (evaluating) environment.values[name] = value
+                    } while (eat(","))
+                    eat(";")
+                }
+                eat("function") -> {
+                    val name = identifier()
+                    val (parameters, body) = functionBody()
+                    if (evaluating) environment.values[name] = FunctionValue(parameters, body, environment)
+                }
+                eat("if") -> {
+                    requireToken("(")
+                    val condition = truthy(resolve(expression()))
+                    requireToken(")")
+                    val previous = evaluating
+                    evaluating = previous && condition
+                    try { statement() } finally { evaluating = previous }
+                    if (eat("else")) {
+                        evaluating = previous && !condition
+                        try { statement() } finally { evaluating = previous }
+                    }
+                }
+                eat("while") -> {
+                    val condition = parenthesizedSource()
+                    val body = statementSource()
+                    if (evaluating) {
+                        var guard = 0
+                        while (truthy(evaluateExpression(condition, environment))) {
+                            check(++guard <= 10_000) { "Loop limit exceeded" }
+                            try { runProgram(body, environment) }
+                            catch (_: ContinueSignal) { }
+                            catch (_: BreakSignal) { break }
+                        }
+                    }
+                }
+                eat("do") -> {
+                    val body = statementSource()
+                    requireToken("while")
+                    val condition = parenthesizedSource()
+                    eat(";")
+                    if (evaluating) {
+                        var guard = 0
+                        do {
+                            check(++guard <= 10_000) { "Loop limit exceeded" }
+                            try { runProgram(body, environment) }
+                            catch (_: ContinueSignal) { }
+                            catch (_: BreakSignal) { break }
+                        } while (truthy(evaluateExpression(condition, environment)))
+                    }
+                }
+                eat("for") -> {
+                    val header = parenthesizedSource()
+                    val body = statementSource()
+                    if (evaluating) executeFor(header, body)
+                }
+                eat("return") -> {
+                    val value = if (at(";") || at("}") || current().kind == 4) Undefined else resolve(expression())
+                    eat(";")
+                    if (evaluating) throw ReturnSignal(value)
+                }
+                eat("break") -> { eat(";"); if (evaluating) throw BreakSignal() }
+                eat("continue") -> { eat(";"); if (evaluating) throw ContinueSignal() }
+                eat("throw") -> {
+                    val value = resolve(expression())
+                    eat(";")
+                    if (evaluating) throw IllegalStateException(string(value))
+                }
+                eat("try") -> {
+                    val body = statementSource()
+                    try {
+                        if (evaluating) runProgram(body, environment)
+                    } catch (failure: Exception) {
+                        if (eat("catch")) {
+                            val parameter = if (eat("(")) {
+                                val name = identifier()
+                                requireToken(")")
+                                name
+                            } else "error"
+                            val catchBody = statementSource()
+                            if (evaluating) {
+                                val local = Environment(environment)
+                                local.values[parameter] = failure.message ?: "Error"
+                                runProgram(catchBody, local)
+                            }
+                        } else throw failure
+                    }
+                    if (eat("finally")) {
+                        val finalBody = statementSource()
+                        if (evaluating) runProgram(finalBody, environment)
+                    }
+                }
+                eat("debugger") -> eat(";")
+                else -> { expression(); eat(";") }
+            }
         }
-        private fun primary():Any?{
-            if(eat("(")){val a=expr();need(")");return a}
-            if(eat("[")){val a=mutableListOf<Any?>();if(!at("]")){do{a+=resolve(expr())}while(eat(","))};need("]");return a}
-            if(eat("{")){val a=linkedMapOf<String,Any?>();if(!at("}")){do{val k=take().s;need(":");a[k]=resolve(expr())}while(eat(","))};need("}");return a}
-            if(eat("function")){val (p,b)=functionBody();return Fn(p,b,env)}
-            val x=take();return when(x.k){0->when(x.s){"true"->true;"false"->false;"null"->null;"undefined"->Undef;else->Ref(x.s)};1->x.s.toDouble();2->x.s.substring(1,x.s.length-1);else->error("Unexpected token ${x.s}")}
+
+        private fun executeFor(header: String, body: String) {
+            val parts = splitForHeader(header)
+            if (parts.size != 3) return
+            runProgram(parts[0] + ";", environment)
+            var guard = 0
+            while (parts[1].isBlank() || truthy(evaluateExpression(parts[1], environment))) {
+                check(++guard <= 10_000) { "Loop limit exceeded" }
+                try { runProgram(body, environment) }
+                catch (_: ContinueSignal) { }
+                catch (_: BreakSignal) { break }
+                if (parts[2].isNotBlank()) evaluateExpression(parts[2], environment)
+            }
+        }
+
+        private fun splitForHeader(header: String): List<String> {
+            val result = mutableListOf<String>()
+            var depth = 0
+            var start = 0
+            for (i in header.indices) {
+                when (header[i]) {
+                    '(', '[', '{' -> depth++
+                    ')', ']', '}' -> depth--
+                    ';' -> if (depth == 0) { result += header.substring(start, i).trim(); start = i + 1 }
+                }
+            }
+            result += header.substring(start).trim()
+            return result
+        }
+
+        private fun statementSource(): String {
+            val start = index
+            skipStatement()
+            return render(tokens.subList(start, index))
+        }
+
+        private fun skipStatement() {
+            if (eat(";")) return
+            if (eat("{")) { skipBlock(); return }
+            if (eat("if")) {
+                skipParentheses()
+                skipStatement()
+                if (eat("else")) skipStatement()
+                return
+            }
+            if (eat("while", "for", "switch", "catch")) {
+                skipParentheses()
+                skipStatement()
+                return
+            }
+            var parens = 0
+            var brackets = 0
+            var braces = 0
+            while (current().kind != 4) {
+                val text = current().text
+                if (text == ";" && parens == 0 && brackets == 0 && braces == 0) { index++; break }
+                if (text == "}" && parens == 0 && brackets == 0 && braces == 0) break
+                when (text) {
+                    "(" -> parens++
+                    ")" -> parens = (parens - 1).coerceAtLeast(0)
+                    "[" -> brackets++
+                    "]" -> brackets = (brackets - 1).coerceAtLeast(0)
+                    "{" -> braces++
+                    "}" -> braces--
+                }
+                index++
+            }
+        }
+
+        private fun skipParentheses() {
+            if (!eat("(")) return
+            var depth = 1
+            while (depth > 0 && current().kind != 4) {
+                when (take().text) { "(" -> depth++; ")" -> depth-- }
+            }
+        }
+
+        private fun skipBlock() {
+            var depth = 1
+            while (depth > 0 && current().kind != 4) {
+                when (take().text) { "{" -> depth++; "}" -> depth-- }
+            }
+        }
+
+        private fun parenthesizedSource(): String {
+            requireToken("(")
+            val start = index
+            var depth = 1
+            while (depth > 0 && current().kind != 4) {
+                when (take().text) { "(" -> depth++; ")" -> depth-- }
+            }
+            check(depth == 0) { "SyntaxError: unterminated expression" }
+            return render(tokens.subList(start, index - 1))
+        }
+
+        private fun captureBlockBody(): String {
+            var depth = 1
+            val body = mutableListOf<Token>()
+            while (depth > 0 && current().kind != 4) {
+                val token = take()
+                if (token.text == "{") depth++
+                if (token.text == "}") depth--
+                if (depth > 0) body += token
+            }
+            check(depth == 0) { "SyntaxError: unterminated block" }
+            return render(body)
+        }
+
+        private fun functionBody(): Pair<List<String>, String> {
+            requireToken("(")
+            val parameters = mutableListOf<String>()
+            if (!at(")")) do { parameters += identifier() } while (eat(","))
+            requireToken(")")
+            requireToken("{")
+            return parameters to captureBlockBody()
+        }
+
+        private fun render(source: List<Token>): String = source.joinToString(" ") { token ->
+            if (token.kind == 2) "\"" + token.text.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
+            else token.text
+        }
+
+        private fun runProgram(source: String, env: Environment) {
+            Parser(Lexer(source).scan(), env).program()
+        }
+
+        private fun evaluateExpression(source: String, env: Environment): Any? {
+            if (source.isBlank()) return Undefined
+            val parser = Parser(Lexer(source).scan(), env)
+            return parser.resolve(parser.expression())
+        }
+
+        private fun resolve(value: Any?): Any? {
+            if (!evaluating) return Undefined
+            return when (value) {
+                is Reference -> environment.get(value.name)
+                is PropertyReference -> getProperty(value.target, value.name)
+                else -> value
+            }
+        }
+
+        private fun expression(): Any? = assignment()
+
+        private fun assignment(): Any? {
+            val left = conditional()
+            if (eat("=", "+=", "-=", "*=", "/=", "%=")) {
+                val operator = tokens[index - 1].text
+                val right = resolve(assignment())
+                if (evaluating) {
+                    val value = if (operator == "=") right else binary(resolve(left), operator.dropLast(1), right)
+                    when (left) {
+                        is Reference -> environment.set(left.name, value)
+                        is PropertyReference -> setProperty(left.target, left.name, value)
+                    }
+                    return value
+                }
+                return Undefined
+            }
+            return left
+        }
+
+        private fun conditional(): Any? {
+            val condition = logicOr()
+            if (!eat("?")) return condition
+            val test = truthy(resolve(condition))
+            val previous = evaluating
+            evaluating = previous && test
+            val yes = expression()
+            requireToken(":")
+            evaluating = previous && !test
+            val no = expression()
+            evaluating = previous
+            return if (previous) resolve(if (test) yes else no) else Undefined
+        }
+
+        private fun logicOr(): Any? {
+            var left = logicAnd()
+            while (eat("||", "??")) {
+                val operator = tokens[index - 1].text
+                val value = resolve(left)
+                val useLeft = if (operator == "??") value != null && value !== Undefined else truthy(value)
+                val previous = evaluating
+                evaluating = previous && !useLeft
+                val right = logicAnd()
+                evaluating = previous
+                left = if (useLeft) value else resolve(right)
+            }
+            return left
+        }
+
+        private fun logicAnd(): Any? {
+            var left = equality()
+            while (eat("&&")) {
+                val value = resolve(left)
+                val previous = evaluating
+                evaluating = previous && truthy(value)
+                val right = equality()
+                evaluating = previous
+                left = if (previous && truthy(value)) resolve(right) else value
+            }
+            return left
+        }
+
+        private fun equality(): Any? {
+            var left = compare()
+            while (eat("==", "!=", "===", "!==")) {
+                val operator = tokens[index - 1].text
+                val a = resolve(left)
+                val b = resolve(compare())
+                left = if (evaluating) binary(a, operator, b) else Undefined
+            }
+            return left
+        }
+
+        private fun compare(): Any? {
+            var left = term()
+            while (eat(">", "<", ">=", "<=", "in")) {
+                val operator = tokens[index - 1].text
+                val a = resolve(left)
+                val b = resolve(term())
+                left = if (evaluating) binary(a, operator, b) else Undefined
+            }
+            return left
+        }
+
+        private fun term(): Any? {
+            var left = factor()
+            while (eat("+", "-")) {
+                val operator = tokens[index - 1].text
+                val a = resolve(left)
+                val b = resolve(factor())
+                left = if (evaluating) binary(a, operator, b) else Undefined
+            }
+            return left
+        }
+
+        private fun factor(): Any? {
+            var left = power()
+            while (eat("*", "/", "%")) {
+                val operator = tokens[index - 1].text
+                val a = resolve(left)
+                val b = resolve(power())
+                left = if (evaluating) binary(a, operator, b) else Undefined
+            }
+            return left
+        }
+
+        private fun power(): Any? {
+            val left = unary()
+            if (eat("**")) {
+                val right = power()
+                return if (evaluating) binary(resolve(left), "**", resolve(right)) else Undefined
+            }
+            return left
+        }
+
+        private fun unary(): Any? {
+            if (eat("!", "-", "+", "typeof", "++", "--")) {
+                val operator = tokens[index - 1].text
+                val value = unary()
+                val resolved = resolve(value)
+                if (!evaluating) return Undefined
+                return when (operator) {
+                    "!" -> !truthy(resolved)
+                    "-" -> -number(resolved)
+                    "+" -> number(resolved)
+                    "typeof" -> typeOf(resolved)
+                    "++", "--" -> updateReference(value, if (operator == "++") 1.0 else -1.0, true)
+                    else -> Undefined
+                }
+            }
+            return postfix()
+        }
+
+        private fun postfix(): Any? {
+            var value = primary()
+            while (true) when {
+                eat(".", "?.") -> value = PropertyReference(resolve(value), identifier())
+                eat("[") -> {
+                    val key = string(resolve(expression()))
+                    requireToken("]")
+                    value = PropertyReference(resolve(value), key)
+                }
+                eat("(") -> {
+                    val args = mutableListOf<Any?>()
+                    if (!at(")")) do { args += resolve(expression()) } while (eat(","))
+                    requireToken(")")
+                    value = if (evaluating) call(resolve(value), args) else Undefined
+                }
+                eat("++", "--") -> {
+                    val operator = tokens[index - 1].text
+                    value = if (evaluating) updateReference(value, if (operator == "++") 1.0 else -1.0, false) else Undefined
+                }
+                else -> return value
+            }
+        }
+
+        private fun updateReference(reference: Any?, delta: Double, prefix: Boolean): Any? {
+            val old = resolve(reference)
+            val next = number(old) + delta
+            when (reference) {
+                is Reference -> environment.set(reference.name, next)
+                is PropertyReference -> setProperty(reference.target, reference.name, next)
+            }
+            return if (prefix) next else old
+        }
+
+        private fun call(function: Any?, arguments: List<Any?>): Any? = when (function) {
+            is NativeFunction -> function.invoke(arguments)
+            is FunctionValue -> {
+                val local = Environment(function.closure)
+                function.parameters.forEachIndexed { index, name -> local.values[name] = arguments.getOrNull(index) ?: Undefined }
+                try {
+                    runProgram(function.body, local)
+                    Undefined
+                } catch (result: ReturnSignal) {
+                    result.result
+                }
+            }
+            else -> throw IllegalStateException("TypeError: value is not callable")
+        }
+
+        private fun primary(): Any? {
+            if (eat("(")) {
+                val value = expression()
+                requireToken(")")
+                return value
+            }
+            if (eat("[")) {
+                val array = mutableListOf<Any?>()
+                if (!at("]")) do { array += resolve(expression()) } while (eat(",") && !at("]"))
+                requireToken("]")
+                return array
+            }
+            if (eat("{")) {
+                val objectValue = linkedMapOf<String, Any?>()
+                if (!at("}")) {
+                    do {
+                        val keyToken = take()
+                        val key = keyToken.text
+                        val value = if (eat(":")) resolve(expression()) else resolve(Reference(key))
+                        if (evaluating) objectValue[key] = value
+                    } while (eat(",") && !at("}"))
+                }
+                requireToken("}")
+                return objectValue
+            }
+            if (eat("function")) {
+                val name = if (current().kind == 0 && !at("(")) identifier() else null
+                val (parameters, body) = functionBody()
+                val function = FunctionValue(parameters, body, environment)
+                if (name != null && evaluating) environment.values[name] = function
+                return function
+            }
+            val token = take()
+            return when (token.kind) {
+                0 -> when (token.text) {
+                    "true" -> true
+                    "false" -> false
+                    "null" -> null
+                    "undefined" -> Undefined
+                    "NaN" -> Double.NaN
+                    "Infinity" -> Double.POSITIVE_INFINITY
+                    "this" -> environment.values["this"] ?: WindowValue((environment.values["document"] as DocumentValue).document)
+                    else -> Reference(token.text)
+                }
+                1 -> token.text.toDoubleOrNull() ?: Double.NaN
+                2 -> token.text
+                else -> throw IllegalStateException("SyntaxError: unexpected token " + token.text)
+            }
+        }
+    }
+
+    private fun setProperty(target: Any?, name: String, value: Any?) {
+        when (target) {
+            is DocumentValue -> if (name == "title") target.document.title = string(value)
+            is DomElement -> when (name) {
+                "textContent", "innerText" -> target.setTextContent(string(value))
+                "innerHTML" -> target.setInnerHTML(string(value))
+                "id", "className" -> target.setAttribute(if (name == "className") "class" else name, string(value))
+                "value", "name", "type", "href", "src", "alt", "title", "placeholder" -> target.setAttribute(name, string(value))
+                "checked", "selected", "disabled", "multiple", "required" -> if (truthy(value)) target.setAttribute(name, "") else target.removeAttribute(name)
+                else -> target.setAttribute(name, string(value))
+            }
+            is StyleValue -> updateStyle(target.element, name, string(value))
+            is ClassListValue -> if (name == "value") target.element.setAttribute("class", string(value))
+            is MutableMap<*, *> -> {
+                @Suppress("UNCHECKED_CAST")
+                (target as MutableMap<String, Any?>)[name] = value
+            }
+            is MutableList<*> -> {
+                val index = name.toIntOrNull()
+                if (index != null && index >= 0) {
+                    @Suppress("UNCHECKED_CAST")
+                    val list = target as MutableList<Any?>
+                    while (list.size <= index) list.add(Undefined)
+                    list[index] = value
+                }
+            }
         }
     }
 }
