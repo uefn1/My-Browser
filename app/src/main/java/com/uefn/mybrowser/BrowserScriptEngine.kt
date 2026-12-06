@@ -44,6 +44,8 @@ object BrowserScriptEngine {
     private class FunctionValue(val parameters: List<String>, val body: String, val closure: Environment) {
         var callCount: Int = 0
         var observedArgumentTypes: String? = null
+        var observedReturnType: String? = null
+        var returnTypeChanged: Boolean = false
     }
     private class NativeFunction(val invoke: (List<Any?>) -> Any?)
     private class DocumentValue(val document: BrowserDocument)
@@ -1249,10 +1251,21 @@ object BrowserScriptEngine {
             // Evaluate it exactly once; unsupported expressions use the interpreter
             // through evaluateExpression's normal fallback path.
             if (function.callCount >= FUNCTION_HOT_THRESHOLD &&
+                !function.returnTypeChanged &&
                 args.all { it is Number } &&
                 body.startsWith("return ") && body.endsWith(";")) {
                 val expression = body.removePrefix("return ").dropLast(1).trim()
-                return evaluateExpression(expression, local)
+                val result = evaluateExpression(expression, local)
+                val resultType = typeOf(result)
+                val previousType = function.observedReturnType
+                if (previousType == null) {
+                    function.observedReturnType = resultType
+                } else if (previousType != resultType) {
+                    // Type feedback invalidation: stop using the specialized tier
+                    // for this argument signature and continue in the interpreter.
+                    function.returnTypeChanged = true
+                }
+                return result
             }
             return try {
                 runProgram(function.body, local)
