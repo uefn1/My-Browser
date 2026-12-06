@@ -34,4 +34,6 @@ android {
 
 dependencies {
     // JavaScript is executed by the repository-owned subset interpreter.
+    testImplementation 'junit:junit:4.13.2'
 }
+
