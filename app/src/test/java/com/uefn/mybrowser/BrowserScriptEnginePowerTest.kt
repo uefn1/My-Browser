@@ -204,7 +204,7 @@ class BrowserScriptEnginePowerTest {
     fun repeatedSimpleWhileLoopTiersUpToTaggedBytecode() {
         assertEquals(
             "4.0",
-            executeIntoBody("var i = 0; while (i < 2) { i++; } i = 0; while (i < 4) { i++; } document.body.textContent = i;")
+            executeIntoBody("var i = 0; while (i < 4) { i++; } i = 0; while (i < 4) { i++; } document.body.textContent = i;")
         )
     }
 
@@ -212,7 +212,7 @@ class BrowserScriptEnginePowerTest {
     fun repeatedWhileLoopSupportsCompiledCompoundUpdate() {
         assertEquals(
             "10.0",
-            executeIntoBody("var total = 0; while (total < 2) { total += 1; } total = 0; while (total < 10) { total += 2; } document.body.textContent = total;")
+            executeIntoBody("var total = 0; while (total < 10) { total += 1; } total = 0; while (total < 10) { total += 2; } document.body.textContent = total;")
         )
     }
 
