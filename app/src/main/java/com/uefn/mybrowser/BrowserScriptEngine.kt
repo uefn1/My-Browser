@@ -742,9 +742,46 @@ object BrowserScriptEngine {
             mutable?.size ?: list.size
         }
         "join" -> NativeFunction { args -> list.joinToString(string(args.firstOrNull() ?: ",")) { if (it == null || it === Undefined) "" else string(it) } }
-        "indexOf" -> NativeFunction { args -> list.indexOf(args.firstOrNull()) }
-        "lastIndexOf" -> NativeFunction { args -> list.lastIndexOf(args.firstOrNull()) }
-        "includes" -> NativeFunction { args -> list.contains(args.firstOrNull()) }
+        "indexOf" -> NativeFunction { args ->
+            val search = args.firstOrNull() ?: if (args.isEmpty()) Undefined else null
+            val rawStart = if (args.size > 1) number(args[1]) else 0.0
+            val from = when {
+                rawStart.isNaN() -> 0
+                rawStart >= Int.MAX_VALUE -> list.size
+                rawStart <= Int.MIN_VALUE -> Int.MIN_VALUE
+                else -> rawStart.toInt()
+            }
+            val start = if (from < 0) (list.size + from).coerceAtLeast(0) else from.coerceAtMost(list.size)
+            (start until list.size).firstOrNull { strictEquals(list[it], search) } ?: -1
+        }
+        "lastIndexOf" -> NativeFunction { args ->
+            val search = args.firstOrNull() ?: if (args.isEmpty()) Undefined else null
+            val rawStart = if (args.size > 1) number(args[1]) else list.lastIndex.toDouble()
+            val from = when {
+                rawStart.isNaN() -> 0
+                rawStart >= Int.MAX_VALUE -> list.lastIndex
+                rawStart <= Int.MIN_VALUE -> Int.MIN_VALUE
+                else -> rawStart.toInt()
+            }
+            val start = if (from < 0) list.size + from else from.coerceAtMost(list.lastIndex)
+            (start downTo 0).firstOrNull { strictEquals(list[it], search) } ?: -1
+        }
+        "includes" -> NativeFunction { args ->
+            val search = args.firstOrNull() ?: if (args.isEmpty()) Undefined else null
+            val rawStart = if (args.size > 1) number(args[1]) else 0.0
+            val from = when {
+                rawStart.isNaN() -> 0
+                rawStart >= Int.MAX_VALUE -> list.size
+                rawStart <= Int.MIN_VALUE -> Int.MIN_VALUE
+                else -> rawStart.toInt()
+            }
+            val start = if (from < 0) (list.size + from).coerceAtLeast(0) else from.coerceAtMost(list.size)
+            (start until list.size).any {
+                strictEquals(list[it], search) ||
+                    (list[it] is Number && search is Number &&
+                        (list[it] as Number).toDouble().isNaN() && search.toDouble().isNaN())
+            }
+        }
         "at" -> NativeFunction { args ->
             val index = number(args.firstOrNull()).toInt()
             list.getOrNull(if (index < 0) list.size + index else index) ?: Undefined
