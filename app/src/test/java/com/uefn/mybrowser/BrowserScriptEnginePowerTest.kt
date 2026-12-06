@@ -124,6 +124,22 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotFunctionCompilesIfElseControlFlowAndExecutesOnlySelectedReturnArm() {
+        assertEquals(
+            "positive:nonpositive",
+            executeIntoBody("function classify(x) { if (x > 0) return 'positive'; else return 'nonpositive'; } classify(1); classify(2); classify(3); document.body.textContent = classify(4) + ':' + classify(0);")
+        )
+    }
+
+    @Test
+    fun hotFunctionBranchingPreservesNumericReturnValues() {
+        assertEquals(
+            "10.0:-10.0",
+            executeIntoBody("function signed(x) { if (x >= 0) return x * 10; else return x * -10; } signed(1); signed(2); signed(3); document.body.textContent = signed(1) + ':' + signed(-1);")
+        )
+    }
+
+    @Test
     fun hotFunctionPreservesExplicitNullArguments() {
         assertEquals(
             "true",
