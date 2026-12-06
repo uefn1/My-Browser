@@ -6,8 +6,7 @@ import java.util.WeakHashMap
 import kotlin.math.pow
 
 /**
- * A project-owned JavaScript interpreter for the browser's supported language subset.
- * It deliberately does not load Chromium, WebView, Gecko or an external JS runtime.
+ * Lightweight JavaScript subset interpreter implemented directly in this application.
  */
 object BrowserScriptEngine {
     private data class Token(val text: String, val kind: Int)
