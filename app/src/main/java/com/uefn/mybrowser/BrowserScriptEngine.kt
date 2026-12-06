@@ -1320,7 +1320,7 @@ object BrowserScriptEngine {
             // regions. Only the selected arm executes, preserving branch semantics.
             if (specialization.calls >= FUNCTION_HOT_THRESHOLD &&
                 !specialization.returnTypeChanged && specialization.branchProgram == null) {
-                val match = Regex("""^if\\s*\\(([^()]*)\\)\\s*return\\s+([^;]+);\\s*else\\s*return\\s+([^;]+);$""")
+                val match = Regex("""^if\s*\(([^()]*)\)\s*return\s+([^;]+);\s*else\s*return\s+([^;]+);$""")
                     .matchEntire(body)
                 if (match != null) {
                     val condition = compileNumericExpression(match.groupValues[1], function.parameters)
