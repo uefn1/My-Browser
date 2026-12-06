@@ -130,7 +130,7 @@ class EngineView(context: Context) : View(context) {
                     val marginBottom=dp(style.marginBottomDp).toFloat()
                     val pad=dp(style.paddingDp)
                     val layoutWidth=(contentWidth-pad*2).coerceAtLeast(1)
-                    val text=buildText(item.parts)
+                    val text=buildText(item.parts,style.fontSizeSp ?: 16f)
                     if(text.isNotEmpty()) {
                         val paint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                             color=style.color ?: Color.rgb(35,39,45)
@@ -181,7 +181,7 @@ class EngineView(context: Context) : View(context) {
         setMeasuredDimension(width,resolveSize(contentHeight,heightMeasureSpec))
     }
 
-    private fun buildText(parts:List<TextPart>):SpannableStringBuilder {
+    private fun buildText(parts:List<TextPart>,baseFontSize:Float):SpannableStringBuilder {
         val out=SpannableStringBuilder()
         parts.forEach { part ->
             val start=out.length
@@ -193,7 +193,7 @@ class EngineView(context: Context) : View(context) {
             if(style.italic) out.setSpan(StyleSpan(Typeface.ITALIC),start,end,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if(style.underline) out.setSpan(UnderlineSpan(),start,end,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             style.color?.let { out.setSpan(ForegroundColorSpan(it),start,end,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
-            style.fontSizeSp?.let { out.setSpan(RelativeSizeSpan((it/16f).coerceIn(0.65f,2.5f)),start,end,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+            style.fontSizeSp?.let { size -> if(kotlin.math.abs(size-baseFontSize)>0.5f) out.setSpan(RelativeSizeSpan((size/baseFontSize).coerceIn(0.65f,2.5f)),start,end,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
             if(part.href!=null) {
                 val target=try { URLResolver.resolve(pageUrl,part.href) } catch(_:Exception) { part.href }
                 out.setSpan(object:ClickableSpan() {
