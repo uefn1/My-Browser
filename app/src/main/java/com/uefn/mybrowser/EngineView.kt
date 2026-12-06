@@ -121,6 +121,7 @@ class EngineView(context: Context) : ViewGroup(context) {
     }
 
     private fun collectInlineImages(node:DomElement,inherited:CssStyle,href:String?,page:EnginePage,requestGeneration:Int) {
+        if(node.tagName in CONTROL_TAGS) { addControl(node,CssEngine.style(node,page.styles,inherited),page); return }
         if(node.tagName=="img") { addImage(node,CssEngine.style(node,page.styles,inherited),page.baseUrl,requestGeneration,href); return }
         val style=CssEngine.style(node,page.styles,inherited)
         if(style.displayNone || style.visibilityHidden || isBlockElement(node,style)) return
@@ -131,15 +132,16 @@ class EngineView(context: Context) : ViewGroup(context) {
 
     private fun addControl(node:DomElement,style:CssStyle,page:EnginePage) {
         val type=node.getAttribute("type").orEmpty().lowercase()
+        if(type=="hidden") return
         val label=node.getAttribute("value") ?: node.getTextContent().trim()
         val view:View = when {
             node.tagName=="button" || type in setOf("submit","button","reset","image") ->
                 Button(context).apply { text=label.ifBlank { "Submit" }; isAllCaps=false; textSize=14f }
-            type=="checkbox" -> CheckBox(context)
-            type=="radio" -> RadioButton(context)
+            type=="checkbox" -> CheckBox(context).apply { text=node.getAttribute("aria-label") ?: node.getTextContent().trim(); isChecked=node.hasAttribute("checked") }
+            type=="radio" -> RadioButton(context).apply { text=node.getAttribute("aria-label") ?: node.getTextContent().trim(); isChecked=node.hasAttribute("checked") }
             else -> EditText(context).apply {
                 hint=node.getAttribute("placeholder").orEmpty()
-                setText(node.getAttribute("value").orEmpty())
+                setText(node.getAttribute("value") ?: if(node.tagName=="textarea") node.getTextContent() else "")
                 textSize=16f
                 setSingleLine(node.tagName!="textarea")
                 inputType=when(type) {
@@ -183,6 +185,12 @@ class EngineView(context: Context) : ViewGroup(context) {
         view.setOnClickListener {
             BrowserScriptEngine.dispatchEvent(page.document,node,"click")
             if(type=="submit" || (node.tagName=="button" && type!="button" && type!="reset")) submitForm(node)
+        }
+        if(view is android.widget.CompoundButton) {
+            view.setOnCheckedChangeListener { _, checked ->
+                if(checked) node.setAttribute("checked","") else node.removeAttribute("checked")
+                BrowserScriptEngine.dispatchEvent(page.document,node,"change")
+            }
         }
         addView(view,LayoutParams(LayoutParams.WRAP_CONTENT,LayoutParams.WRAP_CONTENT))
         sourceItems += ControlSource(node,view,style)
