@@ -167,7 +167,7 @@ object BrowserScriptEngine {
         while (operators.isNotEmpty()) {
             val op = operators.removeAt(operators.lastIndex)
             if (op == "(") return null
-            emitNumericOperator(op, output)
+            emitNumericOperator(op, ir)
         }
         val returnsBoolean = ir.lastOrNull()?.opcode in 10..18
         // Lower the parser's typed postfix IR into executable VM instructions.
