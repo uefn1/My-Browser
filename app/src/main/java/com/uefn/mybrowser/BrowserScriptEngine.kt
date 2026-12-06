@@ -434,8 +434,8 @@ object BrowserScriptEngine {
     // the condition, preserving do-while's mandatory first iteration.
     private fun runHotNumericDoWhileLoop(conditionSource: String, bodySource: String, environment: Environment): Boolean? {
         val body = bodySource.trim().removePrefix("{").removeSuffix("}").trim().removeSuffix(";").trim()
-        val incrementMatch = Regex("""^([A-Za-z_$][\\w$]*)\\s*\\+\\+$""").matchEntire(body)
-        val addMatch = Regex("""^([A-Za-z_$][\\w$]*)\\s*\\+=\\s*(.+)$""").matchEntire(body)
+        val incrementMatch = Regex("""^([A-Za-z_$][\w$]*)\s*\+\+$""").matchEntire(body)
+        val addMatch = Regex("""^([A-Za-z_$][\w$]*)\s*\+=\s*(.+)$""").matchEntire(body)
         val variable = incrementMatch?.groupValues?.get(1) ?: addMatch?.groupValues?.get(1) ?: return null
         if (environment.findOwner(variable) == null) return null
         val key = "do|" + conditionSource.trim() + "|" + body
