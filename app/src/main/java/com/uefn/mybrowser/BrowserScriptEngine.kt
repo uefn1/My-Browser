@@ -59,7 +59,7 @@ object BrowserScriptEngine {
 
     // A small baseline bytecode tier for repeatedly evaluated numeric expressions.
     // Unsupported JavaScript syntax always falls back to the existing interpreter.
-    private data class NumericInstruction(val opcode: Int, val operand: Double = 0.0)
+    private data class NumericInstruction(val opcode: Int, val operand: Double = 0.0, val name: String = "")
     private data class NumericProgram(val instructions: List<NumericInstruction>)
     private data class HotNumericEntry(var hits: Int = 0, var attempted: Boolean = false, var program: NumericProgram? = null)
     private val hotNumericExpressions = object : LinkedHashMap<String, HotNumericEntry>(32, 0.75f, true) {}
@@ -67,7 +67,7 @@ object BrowserScriptEngine {
     private const val MAX_HOT_NUMERIC_EXPRESSIONS = 256
 
     // Opcodes: 0=constant, 1=negate, 2=add, 3=subtract, 4=multiply,
-    // 5=divide, 6=remainder, 7=power.
+    // 5=divide, 6=remainder, 7=power, 8=unary plus, 9=load numeric variable.
     private fun compileNumericExpression(source: String): NumericProgram? {
         val tokens = Lexer(source).scan().dropLast(1)
         if (tokens.isEmpty()) return null
@@ -76,10 +76,15 @@ object BrowserScriptEngine {
         val precedence = mapOf("u+" to 4, "u-" to 4, "**" to 3, "*" to 2, "/" to 2, "%" to 2, "+" to 1, "-" to 1)
         var expectOperand = true
         for (token in tokens) {
-            if (token.kind == 1) {
+            if (token.kind == 1 || token.kind == 0) {
                 if (!expectOperand) return null
-                val value = token.text.toDoubleOrNull() ?: return null
-                output += NumericInstruction(0, value)
+                if (token.kind == 1) {
+                    val value = token.text.toDoubleOrNull() ?: return null
+                    output += NumericInstruction(0, value)
+                } else {
+                    if (token.text in setOf("true", "false", "null", "undefined", "NaN", "Infinity", "this")) return null
+                    output += NumericInstruction(9, name = token.text)
+                }
                 expectOperand = false
                 continue
             }
@@ -118,7 +123,7 @@ object BrowserScriptEngine {
         }
         var stackDepth = 0
         for (instruction in output) {
-            if (instruction.opcode == 0) stackDepth++
+            if (instruction.opcode == 0 || instruction.opcode == 9) stackDepth++
             else {
                 val needed = if (instruction.opcode == 1) 1 else 2
                 if (stackDepth < needed) return null
@@ -142,12 +147,13 @@ object BrowserScriptEngine {
         output += NumericInstruction(if (operator == "u+") 8 else opcode)
     }
 
-    private fun executeNumericProgram(program: NumericProgram): Double {
+    private fun executeNumericProgram(program: NumericProgram, environment: Environment): Double {
         val stack = DoubleArray(program.instructions.size.coerceAtLeast(1))
         var size = 0
         for (instruction in program.instructions) {
             when (instruction.opcode) {
                 0 -> stack[size++] = instruction.operand
+                9 -> stack[size++] = number(environment.get(instruction.name))
                 8 -> Unit
                 1 -> stack[size - 1] = -stack[size - 1]
                 else -> {
@@ -168,7 +174,7 @@ object BrowserScriptEngine {
         return stack[0]
     }
 
-    private fun runHotNumericExpression(source: String): Double? {
+    private fun runHotNumericExpression(source: String, environment: Environment): Double? {
         val entry = hotNumericExpressions.getOrPut(source) { HotNumericEntry() }
         entry.hits++
         if (!entry.attempted && entry.hits >= NUMERIC_HOT_THRESHOLD) {
@@ -181,7 +187,7 @@ object BrowserScriptEngine {
             iterator.next()
             iterator.remove()
         }
-        return entry.program?.let(::executeNumericProgram)
+        return entry.program?.let { executeNumericProgram(it, environment) }
     }
 
     private fun compile(source: String): CompiledScript {
@@ -1301,7 +1307,7 @@ object BrowserScriptEngine {
 
         private fun evaluateExpression(source: String, env: Environment): Any? {
             if (source.isBlank()) return Undefined
-            val hotResult = runHotNumericExpression(source)
+            val hotResult = runHotNumericExpression(source, env)
             if (hotResult != null) return hotResult
             val parser = Parser(compile(source).tokens, env)
             return parser.resolve(parser.expression())
