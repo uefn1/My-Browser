@@ -142,7 +142,7 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun hotFunctionBranchTierKeepsBothNumericArmsIndependent() {
         assertEquals(
-            "14.0:25.0",
+            "14.0:15.0",
             executeIntoBody("function offsetAgain(x) { if (x > 0) return x + 10; else return x + 20; } offsetAgain(1); offsetAgain(2); offsetAgain(3); document.body.textContent = offsetAgain(4) + ':' + offsetAgain(5 * -1);")
         )
     }
