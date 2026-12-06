@@ -137,6 +137,8 @@ object BrowserScriptEngine {
             if (op == "(") return null
             emitNumericOperator(op, output)
         }
+        val returnsBoolean = output.lastOrNull()?.opcode in 10..18
+        optimizeNumericInstructions(output)
         var stackDepth = 0
         for (instruction in output) {
             if (instruction.opcode == 0 || instruction.opcode == 9) stackDepth++
@@ -154,8 +156,68 @@ object BrowserScriptEngine {
         val hasLogical = output.any { it.opcode == 19 || it.opcode == 20 }
         val hasBooleanOperand = output.any { it.opcode in 10..18 }
         if (hasLogical && hasBooleanOperand) return null
-        val lastOpcode = output.last().opcode
-        return NumericProgram(output, lastOpcode in 10..18)
+        return NumericProgram(output, returnsBoolean)
+    }
+
+    // A small optimizing-compiler pass: fold constant unary/binary operations
+    // in the baseline bytecode before execution. Dynamic operands remain guarded
+    // by the numeric VM and deopt to the interpreter when their types change.
+    private fun optimizeNumericInstructions(instructions: MutableList<NumericInstruction>) {
+        var changed: Boolean
+        do {
+            changed = false
+            var index = 0
+            while (index < instructions.size) {
+                val current = instructions[index]
+                if (current.opcode in setOf(1, 8, 18) && index >= 1) {
+                    val value = instructions[index - 1]
+                    if (value.opcode == 0) {
+                        val folded = when (current.opcode) {
+                            1 -> -value.operand
+                            8 -> value.operand
+                            else -> if (value.operand == 0.0 || value.operand.isNaN()) 1.0 else 0.0
+                        }
+                        instructions[index - 1] = NumericInstruction(0, folded)
+                        instructions.removeAt(index)
+                        changed = true
+                        index = (index - 1).coerceAtLeast(0)
+                        continue
+                    }
+                }
+                if (current.opcode in 2..7 || current.opcode in 10..17) {
+                    if (index >= 2) {
+                        val left = instructions[index - 2]
+                        val right = instructions[index - 1]
+                        if (left.opcode == 0 && right.opcode == 0) {
+                            val a = left.operand
+                            val b = right.operand
+                            val folded = when (current.opcode) {
+                                2 -> a + b
+                                3 -> a - b
+                                4 -> a * b
+                                5 -> a / b
+                                6 -> a % b
+                                7 -> a.pow(b)
+                                10, 11 -> if (a == b) 1.0 else 0.0
+                                12, 13 -> if (a != b) 1.0 else 0.0
+                                14 -> if (a > b) 1.0 else 0.0
+                                15 -> if (a < b) 1.0 else 0.0
+                                16 -> if (a >= b) 1.0 else 0.0
+                                17 -> if (a <= b) 1.0 else 0.0
+                                else -> Double.NaN
+                            }
+                            instructions[index - 2] = NumericInstruction(0, folded)
+                            instructions.removeAt(index - 1)
+                            instructions.removeAt(index - 1)
+                            changed = true
+                            index = (index - 2).coerceAtLeast(0)
+                            continue
+                        }
+                    }
+                }
+                index++
+            }
+        } while (changed)
     }
 
     private fun emitNumericOperator(operator: String, output: MutableList<NumericInstruction>) {
