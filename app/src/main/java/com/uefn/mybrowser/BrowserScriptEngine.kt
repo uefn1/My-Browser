@@ -741,7 +741,10 @@ object BrowserScriptEngine {
             if (mutable != null) mutable.addAll(0, args)
             mutable?.size ?: list.size
         }
-        "join" -> NativeFunction { args -> list.joinToString(string(args.firstOrNull() ?: ",")) { if (it == null || it === Undefined) "" else string(it) } }
+        "join" -> NativeFunction { args ->
+            val separator = if (args.isEmpty() || args[0] === Undefined) "," else string(args[0])
+            list.joinToString(separator) { if (it == null || it === Undefined) "" else string(it) }
+        }
         "indexOf" -> NativeFunction { args ->
             val search = args.firstOrNull() ?: if (args.isEmpty()) Undefined else null
             val rawStart = if (args.size > 1) number(args[1]) else 0.0
