@@ -112,14 +112,20 @@ object BrowserScriptEngine {
                 val normalized = if (expectOperand && op in setOf("+", "-", "!")) "u$op" else op
                 if (normalized !in precedence) return null
                 if (expectOperand && normalized !in setOf("u+", "u-", "u!")) return null
-                while (operators.isNotEmpty() && operators.last() != "(") {
-                    val top = operators.last()
-                    val topPrec = precedence[top] ?: break
-                    val currentPrec = precedence[normalized] ?: break
-                    val rightAssociative = normalized == "**" || normalized == "u+" || normalized == "u-" || normalized == "u!"
-                    if (topPrec > currentPrec || (topPrec == currentPrec && !rightAssociative)) {
-                        emitNumericOperator(operators.removeAt(operators.lastIndex), output)
-                    } else break
+                // A prefix operator belongs to the operand that follows it.
+                // Do not pop a pending exponent here: 2 ** -2 must become
+                // 2, 2, unary-minus, power (not an invalid early power).
+                if (!expectOperand) {
+                    while (operators.isNotEmpty() && operators.last() != "(") {
+                        val top = operators.last()
+                        val topPrec = precedence[top] ?: break
+                        val currentPrec = precedence[normalized] ?: break
+                        val rightAssociative = normalized == "**" || normalized == "u+"
+                            || normalized == "u-" || normalized == "u!"
+                        if (topPrec > currentPrec || (topPrec == currentPrec && !rightAssociative)) {
+                            emitNumericOperator(operators.removeAt(operators.lastIndex), output)
+                        } else break
+                    }
                 }
                 operators += normalized
                 expectOperand = true
