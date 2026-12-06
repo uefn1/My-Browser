@@ -484,8 +484,53 @@ object BrowserScriptEngine {
         }
         "join" -> NativeFunction { args -> list.joinToString(string(args.firstOrNull() ?: ",")) { if (it == null || it === Undefined) "" else string(it) } }
         "indexOf" -> NativeFunction { args -> list.indexOf(args.firstOrNull()) }
+        "lastIndexOf" -> NativeFunction { args -> list.lastIndexOf(args.firstOrNull()) }
         "includes" -> NativeFunction { args -> list.contains(args.firstOrNull()) }
+        "at" -> NativeFunction { args ->
+            val index = number(args.firstOrNull()).toInt()
+            list.getOrNull(if (index < 0) list.size + index else index) ?: Undefined
+        }
+        "findIndex" -> NativeFunction { args ->
+            list.indexOfFirst { truthy(invokeCallback(args.firstOrNull(), listOf(it, list.indexOf(it), list))) }
+        }
+        "findLast" -> NativeFunction { args ->
+            list.indices.reversed().firstOrNull { truthy(invokeCallback(args.firstOrNull(), listOf(list[it], it, list))) }
+                ?.let { list[it] } ?: Undefined
+        }
+        "findLastIndex" -> NativeFunction { args ->
+            list.indices.reversed().firstOrNull { truthy(invokeCallback(args.firstOrNull(), listOf(list[it], it, list))) } ?: -1
+        }
         "slice" -> NativeFunction { args -> sliceList(list, args.getOrNull(0), args.getOrNull(1)) }
+        "flat" -> NativeFunction { args ->
+            fun flatten(values: List<*>, depth: Int): List<Any?> = values.flatMap { item ->
+                if (depth > 0 && item is List<*>) flatten(item, depth - 1) else listOf(item)
+            }
+            flatten(list, number(args.firstOrNull() ?: 1).toInt().coerceAtLeast(0))
+        }
+        "flatMap" -> NativeFunction { args ->
+            list.mapIndexed { index, item -> invokeCallback(args.firstOrNull(), listOf(item, index, list)) }
+                .flatMap { if (it is List<*>) it else listOf(it) }
+        }
+        "keys" -> NativeFunction { list.indices.toList() }
+        "values" -> NativeFunction { list.toList() }
+        "entries" -> NativeFunction { list.mapIndexed { index, item -> listOf(index, item) } }
+        "fill" -> NativeFunction { args ->
+            val mutable = list as? MutableList<Any?>
+            val fillValue = args.firstOrNull() ?: Undefined
+            val start = normalizeIndex(args.getOrNull(1), list.size)
+            val end = normalizeIndex(args.getOrNull(2) ?: list.size, list.size)
+            if (mutable != null) for (index in start until end) mutable[index] = fillValue
+            mutable ?: list.mapIndexed { index, item -> if (index in start until end) fillValue else item }
+        }
+        "splice" -> NativeFunction { args ->
+            val mutable = list as? MutableList<Any?> ?: return@NativeFunction emptyList<Any?>()
+            val start = normalizeIndex(args.getOrNull(0), mutable.size)
+            val count = number(args.getOrNull(1) ?: (mutable.size - start)).toInt().coerceIn(0, mutable.size - start)
+            val removed = mutable.subList(start, start + count).toList()
+            repeat(count) { mutable.removeAt(start) }
+            if (args.size > 2) mutable.addAll(start, args.drop(2))
+            removed
+        }
         "concat" -> NativeFunction { args -> list.toMutableList().apply { args.forEach { if (it is List<*>) addAll(it) else add(it) } } }
         "reverse" -> NativeFunction {
             @Suppress("UNCHECKED_CAST")
@@ -542,6 +587,18 @@ object BrowserScriptEngine {
             else value.split(string(separator))
         }
         "replace" -> NativeFunction { args -> value.replace(string(args.getOrNull(0)), string(args.getOrNull(1))) }
+        "replaceAll" -> NativeFunction { args -> value.replace(string(args.getOrNull(0)), string(args.getOrNull(1))) }
+        "padStart", "padEnd" -> NativeFunction { args ->
+            val targetLength = number(args.firstOrNull()).toInt().coerceAtLeast(0)
+            val fillValue = args.getOrNull(1)
+            val fill = string(if (fillValue == null || fillValue === Undefined) " " else fillValue)
+            if (value.length >= targetLength || fill.isEmpty()) value
+            else {
+                val padding = fill.repeat((targetLength - value.length + fill.length - 1) / fill.length)
+                    .take(targetLength - value.length)
+                if (name == "padStart") padding + value else value + padding
+            }
+        }
         "toString", "valueOf" -> NativeFunction { value }
         else -> Undefined
     }
