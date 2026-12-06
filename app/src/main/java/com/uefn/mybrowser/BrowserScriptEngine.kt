@@ -88,6 +88,14 @@ object BrowserScriptEngine {
         val name: String = "",
         var cachedEnvironment: Environment? = null
     )
+    private fun optimizeNumericIr(ir: MutableList<NumericIrInstruction>) {
+        // Reuse the conservative constant-folding rules at the IR level, before VM lowering.
+        val working = ir.mapTo(mutableListOf()) { NumericInstruction(it.opcode, it.operand, it.name) }
+        optimizeNumericInstructions(working)
+        ir.clear()
+        working.forEach { ir += NumericIrInstruction(it.opcode, it.operand, it.name) }
+    }
+
     private fun lowerNumericIr(ir: List<NumericIrInstruction>): MutableList<NumericInstruction> =
         ir.mapTo(mutableListOf()) { NumericInstruction(it.opcode, it.operand, it.name) }
 
@@ -170,9 +178,9 @@ object BrowserScriptEngine {
             emitNumericOperator(op, ir)
         }
         val returnsBoolean = ir.lastOrNull()?.opcode in 10..18
-        // Lower the parser's typed postfix IR into executable VM instructions.
+        // Optimize the typed postfix IR, then lower it into executable VM instructions.
+        optimizeNumericIr(ir)
         val output = lowerNumericIr(ir)
-        optimizeNumericInstructions(output)
         var stackDepth = 0
         for (instruction in output) {
             if (instruction.opcode == 0 || instruction.opcode == 9) stackDepth++
