@@ -41,7 +41,10 @@ object BrowserScriptEngine {
             return false
         }
     }
-    private class FunctionValue(val parameters: List<String>, val body: String, val closure: Environment)
+    private class FunctionValue(val parameters: List<String>, val body: String, val closure: Environment) {
+        var callCount: Int = 0
+        var observedArgumentTypes: String? = null
+    }
     private class NativeFunction(val invoke: (List<Any?>) -> Any?)
     private class DocumentValue(val document: BrowserDocument)
     private class WindowValue(val document: BrowserDocument)
@@ -82,6 +85,7 @@ object BrowserScriptEngine {
     private data class HotNumericEntry(var hits: Int = 0, var attempted: Boolean = false, var program: NumericProgram? = null)
     private val hotNumericExpressions = object : LinkedHashMap<String, HotNumericEntry>(32, 0.75f, true) {}
     private const val NUMERIC_HOT_THRESHOLD = 3
+    private const val FUNCTION_HOT_THRESHOLD = 3
     private const val MAX_HOT_NUMERIC_EXPRESSIONS = 256
 
     // 0=constant, 1=negate, 2..7=arithmetic, 8=unary plus, 9=load number,
@@ -1040,18 +1044,39 @@ object BrowserScriptEngine {
 
     private fun invokeCallback(callback: Any?, args: List<Any?>, thisValue: Any? = Undefined): Any? = when (callback) {
         is NativeFunction -> callback.invoke(args)
-        is FunctionValue -> {
-            val local = Environment(callback.closure)
-            local.values["this"] = thisValue
-            callback.parameters.forEachIndexed { index, name -> local.values[name] = args.getOrNull(index) ?: Undefined }
-            try {
-                Parser(Lexer(callback.body).scan(), local).program()
-                Undefined
-            } catch (result: ReturnSignal) {
-                result.result
-            }
-        }
+        is FunctionValue -> invokeUserFunction(callback, args, thisValue)
         else -> Undefined
+    }
+
+    private fun invokeUserFunction(function: FunctionValue, args: List<Any?>, thisValue: Any? = Undefined): Any? {
+        val signature = args.joinToString("|") { typeOf(it) }
+        if (function.observedArgumentTypes != signature) {
+            function.observedArgumentTypes = signature
+            function.callCount = 0
+        }
+        function.callCount++
+        val local = Environment(function.closure)
+        local.values["this"] = thisValue
+        function.parameters.forEachIndexed { index, name ->
+            local.values[name] = args.getOrNull(index) ?: Undefined
+        }
+
+        // Tier-up only expression-bodied numeric returns. The numeric compiler
+        // still validates supported syntax and transparently falls back.
+        val body = function.body.trim()
+        if (function.callCount >= FUNCTION_HOT_THRESHOLD &&
+            args.all { it is Number } &&
+            body.startsWith("return ") && body.endsWith(";")) {
+            val expression = body.removePrefix("return ").dropLast(1).trim()
+            val result = evaluateExpression(expression, local)
+            if (result is Number) return result
+        }
+        return try {
+            runProgram(function.body, local)
+            Undefined
+        } catch (result: ReturnSignal) {
+            result.result
+        }
     }
 
     private fun addListener(element: DomElement, type: String, callback: Any?) {
@@ -1713,16 +1738,7 @@ object BrowserScriptEngine {
 
         private fun call(function: Any?, arguments: List<Any?>): Any? = when (function) {
             is NativeFunction -> function.invoke(arguments)
-            is FunctionValue -> {
-                val local = Environment(function.closure)
-                function.parameters.forEachIndexed { index, name -> local.values[name] = arguments.getOrNull(index) ?: Undefined }
-                try {
-                    runProgram(function.body, local)
-                    Undefined
-                } catch (result: ReturnSignal) {
-                    result.result
-                }
-            }
+            is FunctionValue -> invokeUserFunction(function, arguments)
             else -> throw IllegalStateException("TypeError: value is not callable")
         }
 
