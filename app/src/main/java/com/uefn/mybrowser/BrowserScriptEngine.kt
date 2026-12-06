@@ -141,6 +141,13 @@ object BrowserScriptEngine {
             }
         }
         if (stackDepth != 1) return null
+        // This baseline tier represents values as Double. A logical expression
+        // containing boolean-producing operands needs tagged values to preserve
+        // JavaScript's operand-returning &&/|| semantics (e.g. (1 < 2) && 7).
+        // Keep such expressions on the interpreter until the VM has tagged values.
+        val hasLogical = output.any { it.opcode == 19 || it.opcode == 20 }
+        val hasBooleanOperand = output.any { it.opcode in 10..18 }
+        if (hasLogical && hasBooleanOperand) return null
         val lastOpcode = output.last().opcode
         return NumericProgram(output, lastOpcode in 10..18)
     }
