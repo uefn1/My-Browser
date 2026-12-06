@@ -80,10 +80,9 @@ object BrowserScriptEngine {
             "*" to 3, "/" to 3, "%" to 3,
             "+" to 2, "-" to 2,
             ">" to 1, "<" to 1, ">=" to 1, "<=" to 1,
-            "&&" to 0,
-            "||" to -1,
-            "==" to 1, "===" to 1, "!=" to 1, "!==" to 1,
-            ">" to 2, "<" to 2, ">=" to 2, "<=" to 2
+            "==" to 0, "===" to 0, "!=" to 0, "!==" to 0,
+            "&&" to -1,
+            "||" to -2
         )
         var expectOperand = true
         for (token in tokens) {
