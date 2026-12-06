@@ -749,7 +749,7 @@ object CssEngine {
         return when {
             v.endsWith("px") -> n * 0.75f
             v.endsWith("pt") -> n
-            v.endsWith("em") || v.endsWith("rem") -> n * 16f
+            v.endsWith("em") || v.endsWith("rem") -> n * inherited
             v.endsWith("%") -> inherited * n / 100f
             else -> n
         }
