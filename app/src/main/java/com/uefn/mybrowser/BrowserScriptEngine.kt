@@ -48,7 +48,13 @@ object BrowserScriptEngine {
         var compilationAttempted: Boolean = false
         var expression: String? = null
         var program: NumericProgram? = null
+        var branchProgram: BranchProgram? = null
     }
+    private data class BranchProgram(
+        val condition: NumericProgram,
+        val whenTrue: NumericProgram,
+        val whenFalse: NumericProgram
+    )
     private class FunctionValue(val parameters: List<String>, val body: String, val closure: Environment) {
         // A small polymorphic inline cache: each argument-type signature owns
         // independent feedback and bytecode, preventing one signature poisoning another.
@@ -1310,9 +1316,37 @@ object BrowserScriptEngine {
             specialization: FunctionSpecialization
         ): Any? {
             val body = function.body.trim()
-            // Only a simple, side-effect-free return expression can tier up.
-            // Evaluate it exactly once; unsupported expressions use the interpreter
-            // through evaluateExpression's normal fallback path.
+            // Tier up simple if/else return functions into three verified bytecode
+            // regions. Only the selected arm executes, preserving branch semantics.
+            if (specialization.calls >= FUNCTION_HOT_THRESHOLD &&
+                !specialization.returnTypeChanged && specialization.branchProgram == null) {
+                val match = Regex("""^if\\s*\\(([^()]*)\\)\\s*return\\s+([^;]+);\\s*else\\s*return\\s+([^;]+);$""")
+                    .matchEntire(body)
+                if (match != null) {
+                    val condition = compileNumericExpression(match.groupValues[1], function.parameters)
+                    val whenTrue = compileNumericExpression(match.groupValues[2], function.parameters)
+                    val whenFalse = compileNumericExpression(match.groupValues[3], function.parameters)
+                    if (condition != null && whenTrue != null && whenFalse != null) {
+                        specialization.branchProgram = BranchProgram(condition, whenTrue, whenFalse)
+                    }
+                }
+            }
+            specialization.branchProgram?.let { branch ->
+                val condition = executeNumericProgram(branch.condition, local, args)
+                val result = executeNumericProgram(
+                    if (truthy(condition)) branch.whenTrue else branch.whenFalse,
+                    local,
+                    args
+                )
+                val resultType = typeOf(result)
+                val previousType = specialization.observedReturnType
+                if (previousType == null) specialization.observedReturnType = resultType
+                else if (previousType != resultType) specialization.returnTypeChanged = true
+                if (!specialization.returnTypeChanged) return result
+                specialization.branchProgram = null
+            }
+            // Simple side-effect-free return expressions use the expression tier.
+            // Unsupported expressions retain the interpreter fallback.
             if (specialization.calls >= FUNCTION_HOT_THRESHOLD &&
                 !specialization.returnTypeChanged &&
                 body.startsWith("return ") && body.endsWith(";")) {
