@@ -100,6 +100,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotNumericFunctionReusesBytecodeAndReadsUpdatedClosureValues() {
+        assertEquals(
+            "6.0:8.0",
+            executeIntoBody("var factor = 2; function scale(x) { return x * factor; } scale(1); scale(2); var first = scale(3); factor = 4; document.body.textContent = first + ':' + scale(2);")
+        )
+    }
+
+    @Test
     fun hotNumericLoopConditionRunsWithChangingNumericVariable() {
         assertEquals("5.0", executeIntoBody("var x = 0; while (x < 2 + 3) { x++; } document.body.textContent = x;"))
     }
