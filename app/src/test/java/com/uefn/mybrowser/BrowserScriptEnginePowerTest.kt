@@ -108,6 +108,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotNumericFunctionExecutesNestedExpressionWithReusableStack() {
+        assertEquals(
+            "86.0",
+            executeIntoBody("function calculate(x) { return ((x + 1) * (x + 2)) + ((x + 3) * (x + 4)); } calculate(1); calculate(2); calculate(3); document.body.textContent = calculate(4);")
+        )
+    }
+
+    @Test
     fun hotNumericLoopConditionRunsWithChangingNumericVariable() {
         assertEquals("5.0", executeIntoBody("var x = 0; while (x < 2 + 3) { x++; } document.body.textContent = x;"))
     }
