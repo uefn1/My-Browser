@@ -161,6 +161,17 @@ data class CssStyle(
     var display: String? = null,
     var lineHeight: Float? = null,
     var opacity: Float = 1f,
+    var flexDirection: String = "column",
+    var alignItems: String? = null,
+    var justifyContent: String? = null,
+    var gapDp: Float = 0f,
+    var widthDp: Float? = null,
+    var widthPercent: Float? = null,
+    var heightDp: Float? = null,
+    var maxWidthDp: Float? = null,
+    var borderColor: Int? = null,
+    var borderWidthDp: Float = 0f,
+    var borderRadiusDp: Float = 0f,
     var customProperties: Map<String, String> = emptyMap()
 )
 
@@ -671,6 +682,25 @@ object CssEngine {
                     }
                 }
                 "opacity" -> s.opacity = lower.toFloatOrNull()?.coerceIn(0f, 1f) ?: s.opacity
+                "flex-direction" -> s.flexDirection = lower
+                "align-items" -> s.alignItems = lower
+                "justify-content" -> s.justifyContent = lower
+                "gap", "row-gap", "column-gap" -> parseLength(v, 0f)?.let { s.gapDp = it }
+                "width" -> {
+                    if (lower.endsWith("%")) s.widthPercent = lower.removeSuffix("%").toFloatOrNull()
+                    else parseLength(v, 0f)?.let { s.widthDp = it }
+                }
+                "max-width" -> parseLength(v, 0f)?.let { s.maxWidthDp = it }
+                "height", "min-height" -> parseLength(v, 0f)?.let { s.heightDp = it }
+                "border-width" -> parseLength(v, 0f)?.let { s.borderWidthDp = it }
+                "border-radius" -> parseLength(v.substringBefore(' '), 0f)?.let { s.borderRadiusDp = it }
+                "border-color" -> s.borderColor = parseColor(v) ?: s.borderColor
+                "border" -> {
+                    v.split(Regex("\\s+")).forEach { part ->
+                        parseLength(part, 0f)?.let { s.borderWidthDp = it }
+                        parseColor(part)?.let { s.borderColor = it }
+                    }
+                }
             }
         }
         when (e.tagName) {
