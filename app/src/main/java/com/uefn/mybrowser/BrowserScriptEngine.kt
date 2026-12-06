@@ -819,9 +819,29 @@ object BrowserScriptEngine {
         "forEach" -> NativeFunction { args -> list.forEachIndexed { index, item -> invokeCallback(args.firstOrNull(), listOf(item, index, list)) }; Undefined }
         "reduce" -> NativeFunction { args ->
             val callback = args.firstOrNull()
-            var accumulator = if (args.size > 1) args[1] else list.firstOrNull()
-            val start = if (args.size > 1) 0 else 1
-            for (index in start until list.size) accumulator = invokeCallback(callback, listOf(accumulator, list[index], index, list))
+            val hasInitialValue = args.size > 1
+            if (list.isEmpty() && !hasInitialValue) {
+                throw IllegalStateException("TypeError: Reduce of empty array with no initial value")
+            }
+            var accumulator = if (hasInitialValue) args[1] else list[0]
+            val start = if (hasInitialValue) 0 else 1
+            for (index in start until list.size) {
+                accumulator = invokeCallback(callback, listOf(accumulator, list[index], index, list))
+            }
+            accumulator
+        }
+        "reduceRight" -> NativeFunction { args ->
+            val callback = args.firstOrNull()
+            val hasInitialValue = args.size > 1
+            if (list.isEmpty() && !hasInitialValue) {
+                throw IllegalStateException("TypeError: Reduce of empty array with no initial value")
+            }
+            var index = if (hasInitialValue) list.lastIndex else list.lastIndex - 1
+            var accumulator = if (hasInitialValue) args[1] else list[list.lastIndex]
+            while (index >= 0) {
+                accumulator = invokeCallback(callback, listOf(accumulator, list[index], index, list))
+                index--
+            }
             accumulator
         }
         "sort" -> NativeFunction {
