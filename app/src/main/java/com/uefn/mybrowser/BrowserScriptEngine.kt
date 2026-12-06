@@ -799,9 +799,21 @@ object BrowserScriptEngine {
         }
         "map" -> NativeFunction { args -> list.mapIndexed { index, item -> invokeCallback(args.firstOrNull(), listOf(item, index, list)) } }
         "filter" -> NativeFunction { args -> list.filterIndexed { index, item -> truthy(invokeCallback(args.firstOrNull(), listOf(item, index, list))) } }
-        "find" -> NativeFunction { args -> list.firstOrNull { truthy(invokeCallback(args.firstOrNull(), listOf(it, list.indexOf(it), list))) } ?: Undefined }
-        "some" -> NativeFunction { args -> list.any { truthy(invokeCallback(args.firstOrNull(), listOf(it, list.indexOf(it), list))) } }
-        "every" -> NativeFunction { args -> list.all { truthy(invokeCallback(args.firstOrNull(), listOf(it, list.indexOf(it), list))) } }
+        "find" -> NativeFunction { args ->
+            list.indices.firstOrNull { index ->
+                truthy(invokeCallback(args.firstOrNull(), listOf(list[index], index, list)))
+            }?.let { list[it] } ?: Undefined
+        }
+        "some" -> NativeFunction { args ->
+            list.indices.any { index ->
+                truthy(invokeCallback(args.firstOrNull(), listOf(list[index], index, list)))
+            }
+        }
+        "every" -> NativeFunction { args ->
+            list.indices.all { index ->
+                truthy(invokeCallback(args.firstOrNull(), listOf(list[index], index, list)))
+            }
+        }
         "forEach" -> NativeFunction { args -> list.forEachIndexed { index, item -> invokeCallback(args.firstOrNull(), listOf(item, index, list)) }; Undefined }
         "reduce" -> NativeFunction { args ->
             val callback = args.firstOrNull()
