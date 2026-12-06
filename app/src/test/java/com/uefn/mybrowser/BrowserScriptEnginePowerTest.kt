@@ -116,6 +116,38 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotFunctionUsesTaggedStringArgumentsAndConcatenation() {
+        assertEquals(
+            "value:browser",
+            executeIntoBody("function label(x) { return 'value:' + x; } label(1); label(2); label(3); document.body.textContent = label('browser');")
+        )
+    }
+
+    @Test
+    fun hotFunctionPreservesOperandReturningLogicalSemantics() {
+        assertEquals(
+            "0.0:ready",
+            executeIntoBody("function choose(x) { return x && 'ready'; } choose(1); choose(2); choose(3); document.body.textContent = choose(0) + ':' + choose(4);")
+        )
+    }
+
+    @Test
+    fun hotFunctionPreservesBooleanComparisonResults() {
+        assertEquals(
+            "true:false",
+            executeIntoBody("function above(x) { return x > 2; } above(1); above(2); above(3); document.body.textContent = above(4) + ':' + above(0);")
+        )
+    }
+
+    @Test
+    fun hotFunctionConstantFoldingPreservesBooleanType() {
+        assertEquals(
+            "true",
+            executeIntoBody("function invert() { return !0; } invert(); invert(); invert(); document.body.textContent = invert();")
+        )
+    }
+
+    @Test
     fun hotNumericFunctionExecutesNestedExpressionWithReusableStack() {
         assertEquals(
             "86.0",
