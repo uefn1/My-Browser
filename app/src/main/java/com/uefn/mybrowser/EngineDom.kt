@@ -158,6 +158,7 @@ data class CssStyle(
     var paddingDp: Float = 0f,
     var displayNone: Boolean = false,
     var visibilityHidden: Boolean = false,
+    var display: String? = null,
     var lineHeight: Float? = null,
     var opacity: Float = 1f
 )
@@ -179,7 +180,6 @@ object CssEngine {
 
     private fun parseSheet(css: String, out: MutableList<CssRule>) {
         var index = 0
-        var order = out.size
         while (index < css.length) {
             index = skipSpaceAndComments(css, index)
             if (index >= css.length) break
@@ -213,7 +213,7 @@ object CssEngine {
                     val parsed = parseDeclarations(body)
                     if (parsed.values.isNotEmpty()) {
                         splitSelectorGroups(header).forEach { selector ->
-                            out += CssRule(selector, parsed.values, specificity(selector), order++, parsed.important)
+                            out += CssRule(selector, parsed.values, specificity(selector), out.size, parsed.important)
                         }
                     }
                 }
@@ -651,7 +651,7 @@ object CssEngine {
                 "margin-bottom" -> parseLength(v, 0f)?.let { s.marginBottomDp = it }
                 "margin" -> parseBoxLengths(v)?.let { s.marginTopDp = it[0]; s.marginBottomDp = it[2] }
                 "padding" -> parseBoxLengths(v)?.let { s.paddingDp = it[0] }
-                "display" -> s.displayNone = lower == "none"
+                "display" -> { s.display = lower; s.displayNone = lower == "none" }
                 "visibility" -> s.visibilityHidden = lower == "hidden" || lower == "collapse"
                 "line-height" -> {
                     s.lineHeight = when {
