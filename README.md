@@ -1,17 +1,25 @@
-# My-Browser — Independent Android Browser Engine
+# My-Browser — Independent Android Browser Prototype
 
-This project is an experimental browser built without Android WebView or Chromium.
+This experimental browser does **not** embed Android WebView and does not use Chromium as its page engine.
 
-## Current architecture
-- NetworkEngine: HTTP/HTTPS document retrieval, redirect handling, gzip decoding, bounded in-memory response cache.
-- HtmlEngine: a small purpose-built HTML tokenizer/parser for basic text and block elements.
-- EngineView: custom Android Canvas text renderer using StaticLayout.
-- MainActivity: address bar, navigation history, background loading.
+## Implemented components
 
-## Important limitations
-This is an early engine prototype, not yet a standards-compliant browser. JavaScript execution, CSS cascade/layout, image decoding, forms, cookies, HTTP/2, HTTP/3, service workers, and broad HTML compatibility are not implemented. HTTPS/TLS is provided by Android's platform URLConnection/TLS implementation; page fetching, parsing, and rendering are independent of Chromium.
+- **NetworkEngine** — HTTP/HTTPS retrieval, redirect handling, gzip decoding, java.net cookie management, bounded in-memory response cache, resource size limits.
+- **HtmlEngine** — purpose-built HTML tokenizer/parser for a subset of HTML elements, attributes, comments, raw script/style blocks and common character entities.
+- **EngineDom / CssEngine** — a small mutable DOM tree, basic DOM queries and text/HTML mutation, tag/class/id selectors, and a limited set of CSS text, color, spacing and display properties.
+- **BrowserScriptEngine** — embedded Rhino JavaScript runtime with an instruction budget and Java class visibility restricted to the app's DOM bridge classes.
+- **EngineView** — custom Android Canvas renderer with block layout, text shaping/wrapping, link hit-testing and asynchronously fetched raster images.
 
-The goal is to grow these components incrementally and benchmark them against equivalent pages and network conditions. No claim of being faster than every browser is made without repeatable measurements.
+## Current limits
+
+This is an early-stage engine, not a standards-compliant replacement for a modern browser. CSS cascade/layout is deliberately partial. JavaScript has a small DOM bridge but no browser event loop, timers, fetch, XMLHttpRequest, full event model, or complete Web API. Forms, tables, SVG, video/audio, fonts, responsive layout, advanced selectors, CSS Grid/Flexbox, service workers, HTTP/2/3 tuning and robust HTML error recovery are not implemented. TLS and sockets use Android's Java networking/TLS platform, while parsing, DOM, script execution and page rendering are separate from Chromium.
+
+HTTP is enabled because this is a browser prototype; plain HTTP traffic is not encrypted. Prefer HTTPS for sensitive sites.
 
 ## Build
-GitHub Actions builds a debug APK and publishes it as a workflow artifact.
+
+GitHub Actions builds a debug APK and publishes it as the MyBrowser-debug-apk workflow artifact. The APK is a prototype build and has not yet been validated on a physical Android device.
+
+## Performance
+
+No “faster than every browser” claim is made. Meaningful speed comparisons require repeatable tests across identical devices, pages, network conditions and cache states. The current implementation prioritizes a small independently implemented pipeline; compatibility and performance still need substantial work.
