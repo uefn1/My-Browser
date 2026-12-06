@@ -4,24 +4,31 @@ object HtmlEngine {
     fun parse(url: String, html: String, externalText: (String) -> String? = { null }): EnginePage {
         val root = parseTree(html)
         val title = root.descendants().firstOrNull { it.tagName=="title" }?.getTextContent()?.trim().orEmpty().ifBlank { url }
+        val baseUrl = root.descendants().firstOrNull { it.tagName=="base" }?.getAttribute("href")?.let { href ->
+            try { URLResolver.resolve(url, href) } catch (_: Exception) { url }
+        } ?: url
         val css = StringBuilder()
         root.descendants().filter { it.tagName=="style" }.forEach { css.append(it.getTextContent()).append('\n') }
         root.descendants().filter { it.tagName=="link" && it.getAttribute("rel").orEmpty().contains("stylesheet",true) }.take(16).forEach {
             val href=it.getAttribute("href") ?: return@forEach
-            try { externalText(URLResolver.resolve(url,href))?.let { text -> css.append(text).append('\n') } } catch(_:Exception) {}
+            try { externalText(URLResolver.resolve(baseUrl,href))?.let { text -> css.append(text).append('\n') } } catch(_:Exception) {}
         }
         val document=BrowserDocument(root,title)
         root.descendants().filter { it.tagName=="script" }.take(24).toList().forEach { script ->
-            val code=script.getAttribute("src")?.let { src -> try { externalText(URLResolver.resolve(url,src)) } catch(_:Exception){ null } } ?: script.getTextContent()
+            val code=script.getAttribute("src")?.let { src -> try { externalText(URLResolver.resolve(baseUrl,src)) } catch(_:Exception){ null } } ?: script.getTextContent()
             if (!code.isNullOrBlank() && code.length<=500_000) try { BrowserScriptEngine.execute(code,document) } catch(_:Exception) {}
         }
-        return EnginePage(url, document.title.ifBlank { title }, document, CssEngine.parse(css.toString()))
+        return EnginePage(url, document.title.ifBlank { title }, document, CssEngine.parse(css.toString()), baseUrl)
     }
 
     fun parseFragment(html:String):List<DomElement> = parseTree(html).children
 
     private fun parseTree(src:String):DomElement {
         val root=DomElement("#document"); val stack=ArrayDeque<DomElement>(); stack.addLast(root); var i=0
+        fun closeOpen(vararg tags:String) {
+            val index=stack.indexOfLast { it.tagName in tags }
+            if(index>0) while(stack.size>index) stack.removeLast()
+        }
         while(i<src.length) {
             if(src.startsWith("<!--",i)) { val e=src.indexOf("-->",i+4); i=if(e<0) src.length else e+3; continue }
             if(src[i]!='<') {
@@ -36,6 +43,14 @@ object HtmlEngine {
             val body=if(closing) token.substring(1).trim() else token
             val tag=Regex("^([A-Za-z0-9:-]+)").find(body)?.groupValues?.get(1)?.lowercase() ?: continue
             if(closing) { val index=stack.indexOfLast { it.tagName==tag }; if(index>0) while(stack.size>index) stack.removeLast(); continue }
+            when(tag) {
+                "li" -> closeOpen("li")
+                "dt","dd" -> closeOpen("dt","dd")
+                "tr" -> { closeOpen("td","th"); closeOpen("tr") }
+                "td","th" -> closeOpen("td","th")
+                "option" -> closeOpen("option")
+                "p","div","section","article","header","footer","main","nav","ul","ol","table","form","h1","h2","h3","h4","h5","h6" -> closeOpen("p")
+            }
             val node=DomElement(tag,parseAttributes(body.substring(tag.length))); stack.last().appendChild(node)
             if(tag in DomElement.VOID_TAGS) continue
             if(tag=="script" || tag=="style") {
