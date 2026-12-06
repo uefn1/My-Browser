@@ -18,7 +18,7 @@ import java.util.zip.InflaterInputStream
 object NetworkEngine {
     private data class CacheEntry(val bytes:ByteArray,val contentType:String,val finalUrl:String,val storedAt:Long)
     private val cache=ConcurrentHashMap<String,CacheEntry>()
-    private val resourceWorkers=Executors.newFixedThreadPool(8)
+    private val resourceWorkers=Executors.newFixedThreadPool(12)
     @Volatile private var userAgentValue="Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     init { CookieHandler.setDefault(CookieManager(null,CookiePolicy.ACCEPT_ORIGINAL_SERVER)) }
 
@@ -60,7 +60,7 @@ object NetworkEngine {
             }
         }
         val prefetched=ConcurrentHashMap<String,String>()
-        val tasks=resources.take(48).map { resourceUrl ->
+        val tasks=resources.take(32).map { resourceUrl ->
             Callable {
                 try {
                     val item=fetch(resourceUrl,TEXT_RESOURCE_LIMIT)
@@ -74,13 +74,9 @@ object NetworkEngine {
             }
         }
         // A single deadline bounds the whole resource-preload phase.
-        resourceWorkers.invokeAll(tasks,25,TimeUnit.SECONDS)
+        resourceWorkers.invokeAll(tasks,4,TimeUnit.SECONDS)
         return HtmlEngine.parse(response.third,html) { resourceUrl ->
-            prefetched[resourceUrl] ?: try {
-                val item=fetch(resourceUrl,TEXT_RESOURCE_LIMIT)
-                val type=item.second.substringBefore(';').trim().lowercase()
-                if(type.contains("text")||type.contains("javascript")||type.contains("css")||type.isBlank()) item.first.toString(Charsets.UTF_8) else null
-            } catch(_:Exception){ null }
+            prefetched[resourceUrl]
         }
     }
 
@@ -91,7 +87,8 @@ object NetworkEngine {
 
     private fun fetch(address:String,maxBytes:Int):Triple<ByteArray,String,String> {
         val cached=cache[address]
-        if(cached!=null && System.currentTimeMillis()-cached.storedAt<60_000L)
+        val cacheTtl=if(maxBytes==DOCUMENT_LIMIT) 15_000L else 300_000L
+        if(cached!=null && System.currentTimeMillis()-cached.storedAt<cacheTtl)
             return Triple(cached.bytes,cached.contentType,cached.finalUrl)
         val connection=URL(address).openConnection() as URLConnection
         connection.connectTimeout=12_000; connection.readTimeout=18_000
@@ -117,7 +114,7 @@ object NetworkEngine {
             if(cache.size>256) cache.entries.removeIf { System.currentTimeMillis()-it.value.storedAt>120_000L }
             cache[address]=CacheEntry(bytes,type,finalUrl,System.currentTimeMillis())
         }
-        if(connection is HttpURLConnection) connection.disconnect()
+        // Closing the response stream returns keep-alive connections to the JVM connection pool.
         return Triple(bytes,type,finalUrl)
     }
 }
