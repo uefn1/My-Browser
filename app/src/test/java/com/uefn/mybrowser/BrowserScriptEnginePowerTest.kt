@@ -100,6 +100,11 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun functionReturnTypeFeedbackInvalidatesUnstableNumericTier() {
+        assertEquals("5.0!:8.0", executeIntoBody("var suffix = 1; function combine(x) { return x + suffix; } combine(2); combine(3); combine(4); suffix = '!'; var first = combine(5); suffix = 2; document.body.textContent = first + ':' + combine(6);"))
+    }
+
+    @Test
     fun hotNumericLoopConditionRunsWithChangingNumericVariable() {
         assertEquals("5.0", executeIntoBody("var x = 0; while (x < 2 + 3) { x++; } document.body.textContent = x;"))
     }
