@@ -1,6 +1,6 @@
 package com.uefn.mybrowser
 
-data class EnginePage(val url: String, var title: String, val document: BrowserDocument, val styles: List<CssRule>) {
+data class EnginePage(val url: String, var title: String, val document: BrowserDocument, val styles: List<CssRule>, val baseUrl: String = url) {
     val body: DomElement get() = document.body
 }
 
