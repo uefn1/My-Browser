@@ -33,7 +33,6 @@ private fun escape(v: String) = v.replace("&","&amp;").replace("<","&lt;").repla
 
 class BrowserDocument(private val root: DomElement, var title: String) {
     val body: DomElement get() = root.descendants().firstOrNull { it.tagName == "body" } ?: root
-    fun getBody(): DomElement = body
     fun getDocumentElement(): DomElement = root
     fun getElementById(id: String): DomElement? = root.descendants().firstOrNull { it.getAttribute("id") == id }
     fun querySelector(selector: String): DomElement? = root.descendants().firstOrNull { CssEngine.matches(it, selector.trim()) }
