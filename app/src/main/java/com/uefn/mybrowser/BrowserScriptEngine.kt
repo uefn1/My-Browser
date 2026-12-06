@@ -111,10 +111,73 @@ object BrowserScriptEngine {
         env.values["Number"] = NativeFunction { number(it.firstOrNull()) }
         env.values["String"] = NativeFunction { string(it.firstOrNull()) }
         env.values["Boolean"] = NativeFunction { truthy(it.firstOrNull()) }
-        env.values["Array"] = mapOf("isArray" to NativeFunction { it.firstOrNull() is List<*> })
+        env.values["Array"] = mapOf(
+            "isArray" to NativeFunction { it.firstOrNull() is List<*> },
+            "from" to NativeFunction { args ->
+                when (val source = args.firstOrNull()) {
+                    is List<*> -> source.toList()
+                    is String -> source.map { it.toString() }
+                    is Map<*, *> -> source.values.toList()
+                    else -> emptyList<Any?>()
+                }.let { values ->
+                    val mapper = args.getOrNull(1)
+                    if (mapper == null || mapper === Undefined) values
+                    else values.mapIndexed { index, value -> invokeCallback(mapper, listOf(value, index)) }
+                }
+            },
+            "of" to NativeFunction { it.toList() }
+        )
         env.values["Object"] = mapOf(
-            "keys" to NativeFunction { args -> (args.firstOrNull() as? Map<*, *>)?.keys?.map(::string) ?: emptyList<String>() },
-            "values" to NativeFunction { args -> (args.firstOrNull() as? Map<*, *>)?.values?.toList() ?: emptyList<Any?>() }
+            "keys" to NativeFunction { args ->
+                when (val value = args.firstOrNull()) {
+                    is Map<*, *> -> value.keys.map(::string)
+                    is List<*> -> value.indices.map(Int::toString)
+                    is String -> value.indices.map(Int::toString)
+                    else -> emptyList<String>()
+                }
+            },
+            "values" to NativeFunction { args ->
+                when (val value = args.firstOrNull()) {
+                    is Map<*, *> -> value.values.toList()
+                    is List<*> -> value.toList()
+                    is String -> value.map { it.toString() }
+                    else -> emptyList<Any?>()
+                }
+            },
+            "entries" to NativeFunction { args ->
+                when (val value = args.firstOrNull()) {
+                    is Map<*, *> -> value.entries.map { listOf(it.key, it.value) }
+                    is List<*> -> value.mapIndexed { index, item -> listOf(index.toString(), item) }
+                    else -> emptyList<Any?>()
+                }
+            },
+            "assign" to NativeFunction { args ->
+                val target = (args.firstOrNull() as? Map<*, *>)?.toMutableMap()
+                    ?.let { source -> source.entries.associate { string(it.key) to it.value }.toMutableMap() }
+                    ?: linkedMapOf<String, Any?>()
+                args.drop(1).forEach { source ->
+                    when (source) {
+                        is Map<*, *> -> source.forEach { (key, value) -> target[string(key)] = value }
+                        is List<*> -> source.forEachIndexed { index, value -> target[index.toString()] = value }
+                        is String -> source.forEachIndexed { index, value -> target[index.toString()] = value.toString() }
+                    }
+                }
+                target
+            },
+            "hasOwn" to NativeFunction { args ->
+                val target = args.getOrNull(0)
+                val key = string(args.getOrNull(1))
+                when (target) {
+                    is Map<*, *> -> target.containsKey(key)
+                    is List<*> -> key.toIntOrNull()?.let { it in target.indices } ?: false
+                    is String -> key.toIntOrNull()?.let { it in target.indices } ?: (key == "length")
+                    else -> false
+                }
+            },
+            "is" to NativeFunction { args -> strictEquals(args.getOrNull(0), args.getOrNull(1)) },
+            "create" to NativeFunction { linkedMapOf<String, Any?>() },
+            "freeze" to NativeFunction { it.firstOrNull() ?: Undefined },
+            "seal" to NativeFunction { it.firstOrNull() ?: Undefined }
         )
         env.values["setTimeout"] = NativeFunction { args -> invokeCallback(args.firstOrNull(), args.drop(1)); 0 }
         env.values["clearTimeout"] = NativeFunction { Undefined }
@@ -1138,7 +1201,15 @@ object BrowserScriptEngine {
                 }
                 eat("(") -> {
                     val args = mutableListOf<Any?>()
-                    if (!at(")")) do { args += resolve(expression()) } while (eat(","))
+                    if (!at(")")) do {
+                        if (eat("...")) {
+                            when (val spread = resolve(expression())) {
+                                is List<*> -> args.addAll(spread)
+                                is String -> spread.forEach { args += it.toString() }
+                                is Map<*, *> -> args.addAll(spread.values)
+                            }
+                        } else args += resolve(expression())
+                    } while (eat(","))
                     requireToken(")")
                     value = if (evaluating) call(resolve(value), args) else Undefined
                 }
@@ -1237,7 +1308,15 @@ object BrowserScriptEngine {
             }
             if (eat("[")) {
                 val array = mutableListOf<Any?>()
-                if (!at("]")) do { array += resolve(expression()) } while (eat(",") && !at("]"))
+                if (!at("]")) do {
+                    if (eat("...")) {
+                        when (val spread = resolve(expression())) {
+                            is List<*> -> array.addAll(spread)
+                            is String -> spread.forEach { array += it.toString() }
+                            is Map<*, *> -> array.addAll(spread.values)
+                        }
+                    } else array += resolve(expression())
+                } while (eat(",") && !at("]"))
                 requireToken("]")
                 return array
             }
@@ -1245,10 +1324,18 @@ object BrowserScriptEngine {
                 val objectValue = linkedMapOf<String, Any?>()
                 if (!at("}")) {
                     do {
-                        val keyToken = take()
-                        val key = keyToken.text
-                        val value = if (eat(":")) resolve(expression()) else resolve(Reference(key))
-                        if (evaluating) objectValue[key] = value
+                        if (eat("...")) {
+                            when (val spread = resolve(expression())) {
+                                is Map<*, *> -> spread.forEach { (key, value) -> if (evaluating) objectValue[string(key)] = value }
+                                is List<*> -> spread.forEachIndexed { index, value -> if (evaluating) objectValue[index.toString()] = value }
+                                is String -> spread.forEachIndexed { index, value -> if (evaluating) objectValue[index.toString()] = value.toString() }
+                            }
+                        } else {
+                            val keyToken = take()
+                            val key = keyToken.text
+                            val value = if (eat(":")) resolve(expression()) else resolve(Reference(key))
+                            if (evaluating) objectValue[key] = value
+                        }
                     } while (eat(",") && !at("}"))
                 }
                 requireToken("}")
