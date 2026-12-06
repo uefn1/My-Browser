@@ -108,6 +108,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotNumericFunctionDeoptimizesOnCapturedTypeChangeAndRecovers() {
+        assertEquals(
+            "8.0:10.0",
+            executeIntoBody("var factor = 2; function scale(x) { return x * factor; } scale(1); scale(2); scale(3); factor = '4'; var changed = scale(2); factor = 5; document.body.textContent = changed + ':' + scale(2);")
+        )
+    }
+
+    @Test
     fun hotNumericFunctionExecutesNestedExpressionWithReusableStack() {
         assertEquals(
             "86.0",
