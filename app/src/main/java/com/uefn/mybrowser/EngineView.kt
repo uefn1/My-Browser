@@ -53,7 +53,7 @@ class EngineView(context: Context) : View(context) {
         pageUrl=page.baseUrl
         navigate=onNavigate
         val bodyStyle=CssEngine.style(page.body,page.styles)
-        setBackgroundColor(bodyStyle.backgroundColor ?: Color.WHITE)
+        setBackgroundColor(bodyStyle.backgroundColor?.let { applyOpacity(it, bodyStyle.opacity) } ?: Color.WHITE)
         addNode(page.body,CssStyle(),page,generation,null)
         requestLayout()
         invalidate()
@@ -62,18 +62,20 @@ class EngineView(context: Context) : View(context) {
     private fun addNode(node:DomElement,inherited:CssStyle,page:EnginePage,requestGeneration:Int,linkHref:String?) {
         if(node.tagName in setOf("#text","head","title","script","style","meta","link","noscript")) return
         val style=CssEngine.style(node,page.styles,inherited)
-        if(style.displayNone) return
+        if(style.displayNone || style.visibilityHidden) return
         if(node.tagName=="img") { addImage(node,style,page.baseUrl,requestGeneration,linkHref); return }
         val href=if(node.tagName=="a") node.getAttribute("href") ?: linkHref else linkHref
-        if(node.tagName in BLOCK_TAGS) {
+        if(isBlockElement(node,style)) {
             val parts=mutableListOf<TextPart>()
             node.children.forEach { collectInline(it,style,href,page,parts) }
             if(parts.any { it.value.isNotBlank() }) sourceItems += TextSource(parts,style)
             node.children.forEach { child ->
+                val childStyle=CssEngine.style(child,page.styles,style)
                 when {
-                    child.tagName in BLOCK_TAGS -> addNode(child,style,page,requestGeneration,href)
                     child.tagName=="img" -> addNode(child,style,page,requestGeneration,href)
-                    child.tagName in INLINE_TAGS -> collectInlineImages(child,style,href,page,requestGeneration)
+                    isBlockElement(child,childStyle) -> addNode(child,style,page,requestGeneration,href)
+                    child.tagName in setOf("script","style","meta","link","noscript") -> Unit
+                    else -> collectInlineImages(child,style,href,page,requestGeneration)
                 }
             }
         } else {
@@ -81,21 +83,27 @@ class EngineView(context: Context) : View(context) {
         }
     }
 
+    private fun isBlockElement(node:DomElement,style:CssStyle):Boolean = when(style.display) {
+        "none","inline","inline-block","inline-flex","inline-grid","contents" -> false
+        null -> node.tagName in BLOCK_TAGS
+        else -> true
+    }
+
     private fun collectInline(node:DomElement,inherited:CssStyle,href:String?,page:EnginePage,out:MutableList<TextPart>) {
         if(node.tagName=="#text") { if(node.ownText.isNotEmpty()) out += TextPart(node.ownText,href,inherited); return }
-        if(node.tagName in BLOCK_TAGS || node.tagName=="img" || node.tagName=="script" || node.tagName=="style") return
-        if(node.tagName=="br") { out += TextPart("\n",href,inherited); return }
         val style=CssEngine.style(node,page.styles,inherited)
-        if(style.displayNone) return
+        if(style.displayNone || style.visibilityHidden || isBlockElement(node,style)) return
+        if(node.tagName in setOf("img","script","style")) return
+        if(node.tagName=="br") { out += TextPart("\n",href,style); return }
         val next=if(node.tagName=="a") node.getAttribute("href") ?: href else href
         node.children.forEach { collectInline(it,style,next,page,out) }
     }
 
     private fun collectInlineImages(node:DomElement,inherited:CssStyle,href:String?,page:EnginePage,requestGeneration:Int) {
         if(node.tagName=="img") { addImage(node,CssEngine.style(node,page.styles,inherited),page.baseUrl,requestGeneration,href); return }
-        if(node.tagName in BLOCK_TAGS || node.tagName in setOf("script","style")) return
         val style=CssEngine.style(node,page.styles,inherited)
-        if(style.displayNone) return
+        if(style.displayNone || style.visibilityHidden || isBlockElement(node,style)) return
+        if(node.tagName in setOf("script","style")) return
         val next=if(node.tagName=="a") node.getAttribute("href") ?: href else href
         node.children.forEach { collectInlineImages(it,style,next,page,requestGeneration) }
     }
@@ -133,7 +141,7 @@ class EngineView(context: Context) : View(context) {
                     val text=buildText(item.parts,style.fontSizeSp ?: 16f)
                     if(text.isNotEmpty()) {
                         val paint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color=style.color ?: Color.rgb(35,39,45)
+                            color=applyOpacity(style.color ?: Color.rgb(35,39,45),style.opacity)
                             textSize=(style.fontSizeSp ?: 16f)*scaledDensity
                             typeface=Typeface.create(Typeface.DEFAULT,when {
                                 style.bold && style.italic -> Typeface.BOLD_ITALIC
@@ -148,12 +156,12 @@ class EngineView(context: Context) : View(context) {
                             else -> Layout.Alignment.ALIGN_NORMAL
                         }
                         val layout=StaticLayout.Builder.obtain(text,0,text.length,paint,layoutWidth)
-                            .setAlignment(alignment).setIncludePad(false).setLineSpacing(dp(2).toFloat(),1f).build()
+                            .setAlignment(alignment).setIncludePad(false).setLineSpacing(dp(2).toFloat(),(style.lineHeight ?: 1f).coerceIn(0.75f,2.5f)).build()
                         y+=marginTop
                         val top=y+pad
                         val left=paddingLeft+pad.toFloat()
                         val rect=RectF(paddingLeft.toFloat(),y,width-paddingRight.toFloat(),y+layout.height+pad*2)
-                        result += TextLayout(text,layout,left,top,style.backgroundColor,rect)
+                        result += TextLayout(text,layout,left,top,style.backgroundColor?.let { applyOpacity(it,style.opacity) },rect)
                         y+=layout.height+pad*2+marginBottom
                     }
                 }
@@ -218,7 +226,7 @@ class EngineView(context: Context) : View(context) {
                     if(bitmap==null) {
                         canvas.drawRoundRect(item.rect,dp(4).toFloat(),dp(4).toFloat(),imagePlaceholderPaint)
                     } else {
-                        canvas.drawBitmap(bitmap,null,item.rect,backgroundPaint)
+                        backgroundPaint.alpha=(item.source.style.opacity*255).toInt().coerceIn(0,255); canvas.drawBitmap(bitmap,null,item.rect,backgroundPaint); backgroundPaint.alpha=255
                     }
                 }
             }
@@ -247,6 +255,8 @@ class EngineView(context: Context) : View(context) {
     }
 
     fun shutdown() { generation++; imageWorker.shutdownNow() }
+
+    private fun applyOpacity(color:Int,opacity:Float):Int = Color.argb((Color.alpha(color)*opacity).toInt().coerceIn(0,255),Color.red(color),Color.green(color),Color.blue(color))
 
     private fun dp(value:Float)= (value*density+0.5f).toInt()
     private fun dp(value:Int)= (value*density+0.5f).toInt()
