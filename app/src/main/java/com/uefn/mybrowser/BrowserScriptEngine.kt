@@ -117,7 +117,7 @@ object BrowserScriptEngine {
             "keys" to NativeFunction { args -> (args.firstOrNull() as? Map<*, *>)?.keys?.map(::string) ?: emptyList<String>() },
             "values" to NativeFunction { args -> (args.firstOrNull() as? Map<*, *>)?.values?.toList() ?: emptyList<Any?>() }
         )
-        env.values["setTimeout"] = NativeFunction { args -> invokeCallback(args.firstOrNull(), args.drop(2)); 0 }
+        env.values["setTimeout"] = NativeFunction { args -> invokeCallback(args.firstOrNull(), args.drop(1)); 0 }
         env.values["clearTimeout"] = NativeFunction { Undefined }
         return env
     }
@@ -221,7 +221,8 @@ object BrowserScriptEngine {
         is ClassListValue -> classListProperty(target.element, name)
         is EventValue -> when (name) {
             "type" -> target.type
-            "target", "currentTarget" -> target.currentTarget
+            "target" -> target.target
+            "currentTarget" -> target.currentTarget
             "defaultPrevented" -> target.defaultPrevented
             "preventDefault" -> NativeFunction { target.defaultPrevented = true; Undefined }
             "stopPropagation" -> NativeFunction { target.propagationStopped = true; Undefined }
