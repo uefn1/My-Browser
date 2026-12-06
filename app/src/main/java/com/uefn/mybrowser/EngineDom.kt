@@ -149,6 +149,7 @@ data class CssStyle(
     var color: Int? = null,
     var backgroundColor: Int? = null,
     var fontSizeSp: Float? = null,
+    var fontFamily: String? = null,
     var bold: Boolean = false,
     var italic: Boolean = false,
     var underline: Boolean = false,
@@ -625,11 +626,15 @@ object CssEngine {
         val s = CssStyle(
             color = parent?.color,
             fontSizeSp = parent?.fontSizeSp,
+            fontFamily = parent?.fontFamily,
             bold = parent?.bold ?: false,
             italic = parent?.italic ?: false,
             underline = parent?.underline ?: false,
             align = parent?.align ?: "left",
-            lineHeight = parent?.lineHeight
+            lineHeight = parent?.lineHeight,
+            alignItems = parent?.alignItems,
+            justifyContent = parent?.justifyContent,
+            gapDp = parent?.gapDp
         )
         val winners = linkedMapOf<String, Winner>()
         fun add(values: Map<String, String>, important: Set<String>, specificity: Int, order: Int) {
@@ -664,6 +669,7 @@ object CssEngine {
                 "color" -> s.color = parseColor(v) ?: s.color
                 "background", "background-color" -> s.backgroundColor = parseColor(v) ?: s.backgroundColor
                 "font-size" -> parseLength(v, s.fontSizeSp ?: 16f)?.let { s.fontSizeSp = it }
+                "font-family" -> s.fontFamily = v.substringBefore(',').trim().trim('"', '\'')
                 "font-weight" -> s.bold = lower == "bold" || (lower.toIntOrNull() ?: 0) >= 600
                 "font-style" -> s.italic = lower == "italic" || lower == "oblique"
                 "text-decoration", "text-decoration-line" -> s.underline = lower.contains("underline")
