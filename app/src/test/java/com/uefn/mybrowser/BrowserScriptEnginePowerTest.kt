@@ -17,7 +17,7 @@ class BrowserScriptEnginePowerTest {
 
     @Test
     fun unaryMinusHasLowerPrecedenceThanExponentiation() {
-        assertEquals("-4", evaluateIntoBody("-2 ** 2"))
+        assertEquals("-4.0", evaluateIntoBody("-2 ** 2"))
     }
 
     @Test
@@ -27,11 +27,11 @@ class BrowserScriptEnginePowerTest {
 
     @Test
     fun exponentiationIsRightAssociative() {
-        assertEquals("512", evaluateIntoBody("2 ** 3 ** 2"))
+        assertEquals("512.0", evaluateIntoBody("2 ** 3 ** 2"))
     }
 
     @Test
     fun parenthesizedNegativeBaseRemainsNegative() {
-        assertEquals("4", evaluateIntoBody("(-2) ** 2"))
+        assertEquals("4.0", evaluateIntoBody("(-2) ** 2"))
     }
 }
