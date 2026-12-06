@@ -83,34 +83,35 @@ object BrowserScriptEngine {
     private data class NumericIrInstruction(
         val opcode: Int,
         val operand: Double = 0.0,
-        val name: String = ""
+        val name: String = "",
+        val value: Any? = null
     )
     private data class NumericInstruction(
         val opcode: Int,
         val operand: Double = 0.0,
         val name: String = "",
+        val value: Any? = null,
         var cachedEnvironment: Environment? = null
     )
     private fun optimizeNumericIr(ir: MutableList<NumericIrInstruction>) {
         // Reuse the conservative constant-folding rules at the IR level, before VM lowering.
-        val working = ir.mapTo(mutableListOf()) { NumericInstruction(it.opcode, it.operand, it.name) }
+        val working = ir.mapTo(mutableListOf()) { NumericInstruction(it.opcode, it.operand, it.name, it.value) }
         optimizeNumericInstructions(working)
         ir.clear()
-        working.forEach { ir += NumericIrInstruction(it.opcode, it.operand, it.name) }
+        working.forEach { ir += NumericIrInstruction(it.opcode, it.operand, it.name, it.value) }
     }
 
     private fun lowerNumericIr(ir: List<NumericIrInstruction>): MutableList<NumericInstruction> =
-        ir.mapTo(mutableListOf()) { NumericInstruction(it.opcode, it.operand, it.name) }
+        ir.mapTo(mutableListOf()) { NumericInstruction(it.opcode, it.operand, it.name, it.value) }
 
     private data class NumericProgram(
         val instructions: List<NumericInstruction>,
-        val returnsBoolean: Boolean,
         val maxStackDepth: Int
     )
     // Numeric bytecode never invokes user code, so a per-thread scratch stack can be
     // safely reused between executions without cross-thread sharing or per-call allocation.
-    private val numericExecutionStack = object : ThreadLocal<DoubleArray>() {
-        override fun initialValue(): DoubleArray = DoubleArray(16)
+    private val numericExecutionStack = object : ThreadLocal<Array<Any?>>() {
+        override fun initialValue(): Array<Any?> = arrayOfNulls(16)
     }
     private data class HotNumericEntry(var hits: Int = 0, var attempted: Boolean = false, var program: NumericProgram? = null)
     private val hotNumericExpressions = object : LinkedHashMap<String, HotNumericEntry>(32, 0.75f, true) {}
@@ -140,14 +141,24 @@ object BrowserScriptEngine {
         for (token in tokens) {
             if (token.kind == 1 || token.kind == 0) {
                 if (!expectOperand) return null
-                if (token.kind == 1) {
-                    val value = token.text.toDoubleOrNull() ?: return null
-                    ir += NumericIrInstruction(0, value)
-                } else {
-                    if (token.text in setOf("true", "false", "null", "undefined", "NaN", "Infinity", "this")) return null
-                    val parameterIndex = parameterNames.indexOf(token.text)
-                    if (parameterIndex >= 0) ir += NumericIrInstruction(21, parameterIndex.toDouble())
-                    else ir += NumericIrInstruction(9, name = token.text)
+                when {
+                    token.kind == 1 -> {
+                        val value = token.text.toDoubleOrNull() ?: return null
+                        ir += NumericIrInstruction(0, value)
+                    }
+                    token.kind == 2 -> ir += NumericIrInstruction(22, value = token.text)
+                    token.text == "true" -> ir += NumericIrInstruction(22, value = true)
+                    token.text == "false" -> ir += NumericIrInstruction(22, value = false)
+                    token.text == "null" -> ir += NumericIrInstruction(22, value = null)
+                    token.text == "undefined" -> ir += NumericIrInstruction(22, value = Undefined)
+                    token.text == "NaN" -> ir += NumericIrInstruction(0, Double.NaN)
+                    token.text == "Infinity" -> ir += NumericIrInstruction(0, Double.POSITIVE_INFINITY)
+                    token.text == "this" -> return null
+                    else -> {
+                        val parameterIndex = parameterNames.indexOf(token.text)
+                        if (parameterIndex >= 0) ir += NumericIrInstruction(21, parameterIndex.toDouble())
+                        else ir += NumericIrInstruction(9, name = token.text)
+                    }
                 }
                 expectOperand = false
                 continue
@@ -191,14 +202,13 @@ object BrowserScriptEngine {
             if (op == "(") return null
             emitNumericOperator(op, ir)
         }
-        val returnsBoolean = ir.lastOrNull()?.opcode in 10..18
         // Optimize the typed postfix IR, then lower it into executable VM instructions.
         optimizeNumericIr(ir)
         val output = lowerNumericIr(ir)
         var stackDepth = 0
         var maxStackDepth = 0
         for (instruction in output) {
-            if (instruction.opcode == 0 || instruction.opcode == 9 || instruction.opcode == 21) stackDepth++
+            if (instruction.opcode == 0 || instruction.opcode == 9 || instruction.opcode == 21 || instruction.opcode == 22) stackDepth++
             else {
                 val needed = if (instruction.opcode == 1 || instruction.opcode == 8 || instruction.opcode == 18) 1 else 2
                 if (stackDepth < needed) return null
@@ -207,14 +217,7 @@ object BrowserScriptEngine {
             maxStackDepth = maxOf(maxStackDepth, stackDepth)
         }
         if (stackDepth != 1) return null
-        // This baseline tier represents values as Double. A logical expression
-        // containing boolean-producing operands needs tagged values to preserve
-        // JavaScript's operand-returning &&/|| semantics (e.g. (1 < 2) && 7).
-        // Keep such expressions on the interpreter until the VM has tagged values.
-        val hasLogical = output.any { it.opcode == 19 || it.opcode == 20 }
-        val hasBooleanOperand = output.any { it.opcode in 10..18 }
-        if (hasLogical && hasBooleanOperand) return null
-        return NumericProgram(output, returnsBoolean, maxStackDepth.coerceAtLeast(1))
+        return NumericProgram(output, maxStackDepth.coerceAtLeast(1))
     }
 
     // A small optimizing-compiler pass: fold constant unary/binary operations
@@ -307,60 +310,62 @@ object BrowserScriptEngine {
     private fun executeNumericProgram(program: NumericProgram, environment: Environment, arguments: List<Any?> = emptyList()): Any? {
         var stack = numericExecutionStack.get()
         if (stack.size < program.maxStackDepth) {
-            stack = DoubleArray(program.maxStackDepth.coerceAtLeast(stack.size * 2))
+            stack = arrayOfNulls(program.maxStackDepth.coerceAtLeast(stack.size * 2))
             numericExecutionStack.set(stack)
         }
         var size = 0
-        for (instruction in program.instructions) {
-            when (instruction.opcode) {
-                0 -> stack[size++] = instruction.operand
-                21 -> {
-                    // Function parameters are loaded from the current call's argument frame,
-                    // avoiding lexical-environment lookup and stale activation-frame caches.
-                    val value = arguments.getOrNull(instruction.operand.toInt())
-                    if (value !is Number) return null
-                    stack[size++] = value.toDouble()
-                }
-                9 -> {
-                    // Only actual numeric values are specialized; coercion stays in the interpreter.
-                    var owner = instruction.cachedEnvironment
-                    if (owner == null || !environment.isVisibleOwner(instruction.name, owner)) {
-                        owner = environment.findOwner(instruction.name) ?: return null
-                        instruction.cachedEnvironment = owner
+        try {
+            for (instruction in program.instructions) {
+                when (instruction.opcode) {
+                    0 -> stack[size++] = instruction.operand
+                    22 -> stack[size++] = instruction.value
+                    21 -> {
+                        // Parameters are read from the current call frame, including non-numeric values.
+                        val index = instruction.operand.toInt()
+                        stack[size++] = if (index in arguments.indices) arguments[index] else Undefined
                     }
-                    val value = owner.values[instruction.name]
-                    if (value !is Number) return null
-                    stack[size++] = value.toDouble()
-                }
-                8 -> Unit
-                1 -> stack[size - 1] = -stack[size - 1]
-                18 -> stack[size - 1] = if (stack[size - 1] == 0.0 || stack[size - 1].isNaN()) 1.0 else 0.0
-                else -> {
-                    val right = stack[--size]
-                    val left = stack[size - 1]
-                    stack[size - 1] = when (instruction.opcode) {
-                        2 -> left + right
-                        3 -> left - right
-                        4 -> left * right
-                        5 -> left / right
-                        6 -> left % right
-                        7 -> left.pow(right)
-                        10, 11 -> if (left == right) 1.0 else 0.0
-                        12, 13 -> if (left != right) 1.0 else 0.0
-                        14 -> if (left > right) 1.0 else 0.0
-                        15 -> if (left < right) 1.0 else 0.0
-                        16 -> if (left >= right) 1.0 else 0.0
-                        17 -> if (left <= right) 1.0 else 0.0
-                        // Numeric-only operands are side-effect-free in this VM tier.
-                        // Preserve JavaScript's operand-returning logical semantics.
-                        19 -> if (left != 0.0 && !left.isNaN()) right else left
-                        20 -> if (left != 0.0 && !left.isNaN()) left else right
-                        else -> Double.NaN
+                    9 -> {
+                        // Guard the lexical owner, but retain the actual JS value for tagged operations.
+                        var owner = instruction.cachedEnvironment
+                        if (owner == null || !environment.isVisibleOwner(instruction.name, owner)) {
+                            owner = environment.findOwner(instruction.name) ?: return null
+                            instruction.cachedEnvironment = owner
+                        }
+                        stack[size++] = owner.values[instruction.name]
+                    }
+                    8 -> stack[size - 1] = number(stack[size - 1])
+                    1 -> stack[size - 1] = -number(stack[size - 1])
+                    18 -> stack[size - 1] = !truthy(stack[size - 1])
+                    else -> {
+                        val right = stack[--size]
+                        val left = stack[size - 1]
+                        stack[size - 1] = when (instruction.opcode) {
+                            2 -> binary(left, "+", right)
+                            3 -> binary(left, "-", right)
+                            4 -> binary(left, "*", right)
+                            5 -> binary(left, "/", right)
+                            6 -> binary(left, "%", right)
+                            7 -> binary(left, "**", right)
+                            10 -> binary(left, "==", right)
+                            11 -> binary(left, "===", right)
+                            12 -> binary(left, "!=", right)
+                            13 -> binary(left, "!==", right)
+                            14 -> binary(left, ">", right)
+                            15 -> binary(left, "<", right)
+                            16 -> binary(left, ">=", right)
+                            17 -> binary(left, "<=", right)
+                            19 -> if (truthy(left)) right else left
+                            20 -> if (truthy(left)) left else right
+                            else -> Undefined
+                        }
                     }
                 }
             }
+            return stack[0]
+        } finally {
+            // Do not retain page objects or strings in the reusable thread-local stack.
+            for (index in 0 until size) stack[index] = null
         }
-        return if (program.returnsBoolean) stack[0] != 0.0 else stack[0]
     }
 
     private fun runHotNumericExpression(source: String, environment: Environment): Any? {
@@ -1299,7 +1304,6 @@ object BrowserScriptEngine {
             // through evaluateExpression's normal fallback path.
             if (function.callCount >= FUNCTION_HOT_THRESHOLD &&
                 !function.returnTypeChanged &&
-                args.all { it is Number } &&
                 body.startsWith("return ") && body.endsWith(";")) {
                 val expression = body.removePrefix("return ").dropLast(1).trim()
                 // Compile a stable, side-effect-free numeric return expression once per
