@@ -160,7 +160,8 @@ data class CssStyle(
     var visibilityHidden: Boolean = false,
     var display: String? = null,
     var lineHeight: Float? = null,
-    var opacity: Float = 1f
+    var opacity: Float = 1f,
+    var customProperties: Map<String, String> = emptyMap()
 )
 
 object CssEngine {
@@ -295,7 +296,8 @@ object CssEngine {
         splitTopLevel(source, ';').forEach { declaration ->
             val colon = findTopLevel(declaration, ':', 0)
             if (colon <= 0) return@forEach
-            val name = declaration.substring(0, colon).trim().lowercase()
+            val rawName = declaration.substring(0, colon).trim()
+            val name = if (rawName.startsWith("--")) rawName else rawName.lowercase()
             var value = declaration.substring(colon + 1).trim()
             if (name.isEmpty() || value.isEmpty()) return@forEach
             val isImportant = Regex("(?i)\\s*!\\s*important\\s*$").containsMatchIn(value)
@@ -635,7 +637,15 @@ object CssEngine {
             val parsed = parseDeclarations(inline)
             add(parsed.values, parsed.important, 1_000_000, Int.MAX_VALUE)
         }
-        val declarations = winners.mapValues { it.value.value }
+        val customProperties = parent?.customProperties?.toMutableMap() ?: linkedMapOf()
+        winners.forEach { (key, winner) ->
+            if (key.startsWith("--")) customProperties[key] = winner.value
+        }
+        s.customProperties = customProperties
+
+        val declarations = winners.filterKeys { !it.startsWith("--") }.mapNotNull { (key, winner) ->
+            resolveCssVariables(winner.value, customProperties)?.let { key to it }
+        }.toMap()
         declarations.forEach { (key, raw) ->
             val v = raw.trim()
             val lower = v.lowercase()
@@ -673,6 +683,62 @@ object CssEngine {
             "small" -> if (s.fontSizeSp == null) s.fontSizeSp = 13f
         }
         return s
+    }
+
+    private fun resolveCssVariables(
+        source: String,
+        variables: Map<String, String>,
+        resolving: Set<String> = emptySet(),
+        depth: Int = 0
+    ): String? {
+        if (depth > 16) return null
+        val output = StringBuilder()
+        var index = 0
+        while (index < source.length) {
+            if (source.regionMatches(index, "var(", 0, 4, ignoreCase = true)) {
+                val open = index + 3
+                val close = findCssClosingParen(source, open)
+                if (close < 0) return null
+                val arguments = splitTopLevel(source.substring(open + 1, close), ',')
+                val name = arguments.firstOrNull()?.trim().orEmpty()
+                if (!name.startsWith("--")) return null
+                val replacement = if (name in resolving) null else variables[name]?.let {
+                    resolveCssVariables(it, variables, resolving + name, depth + 1)
+                }
+                val fallback = if (replacement == null && arguments.size > 1) {
+                    resolveCssVariables(arguments.drop(1).joinToString(","), variables, resolving, depth + 1)
+                } else null
+                val resolved = replacement ?: fallback ?: return null
+                output.append(resolved)
+                index = close + 1
+            } else {
+                output.append(source[index])
+                index++
+            }
+        }
+        return output.toString()
+    }
+
+    private fun findCssClosingParen(source: String, open: Int): Int {
+        var depth = 0
+        var quote = '\u0000'
+        var escaped = false
+        for (index in open until source.length) {
+            val c = source[index]
+            if (quote != '\u0000') {
+                if (escaped) escaped = false
+                else if (c == '\\\\') escaped = true
+                else if (c == quote) quote = '\u0000'
+            } else when (c) {
+                '"', '\\'' -> quote = c
+                '(' -> depth++
+                ')' -> {
+                    depth--
+                    if (depth == 0) return index
+                }
+            }
+        }
+        return -1
     }
 
     private fun parseLength(raw: String, inherited: Float): Float? {
