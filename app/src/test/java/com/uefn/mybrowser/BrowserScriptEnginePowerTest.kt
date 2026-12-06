@@ -116,6 +116,22 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotFunctionKeepsIndependentSpecializationsForDifferentArgumentTypes() {
+        assertEquals(
+            "browser!",
+            executeIntoBody("function suffix(x) { return x + '!'; } suffix(1); suffix(2); suffix(3); suffix('a'); suffix('b'); suffix('c'); document.body.textContent = suffix('browser');")
+        )
+    }
+
+    @Test
+    fun hotFunctionPreservesExplicitNullArguments() {
+        assertEquals(
+            "true",
+            executeIntoBody("function identity(x) { return x; } identity(null); identity(null); identity(null); document.body.textContent = identity(null) === null;")
+        )
+    }
+
+    @Test
     fun hotFunctionUsesTaggedStringArgumentsAndConcatenation() {
         assertEquals(
             "value:browser",
