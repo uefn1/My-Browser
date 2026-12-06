@@ -395,7 +395,7 @@ object BrowserScriptEngine {
     // Tier up only side-effect-free while loops with a single local increment/update.
     // All other loop bodies retain the full interpreter path.
     private fun runHotNumericLoop(conditionSource: String, bodySource: String, environment: Environment): Boolean? {
-        val body = bodySource.trim().removeSuffix(";").trim()
+        val body = bodySource.trim().removePrefix("{").removeSuffix("}").trim().removeSuffix(";").trim()
         val incrementMatch = Regex("""^([A-Za-z_$][\w$]*)\s*\+\+$""").matchEntire(body)
         val addMatch = Regex("""^([A-Za-z_$][\w$]*)\s*\+=\s*(.+)$""").matchEntire(body)
         val variable = incrementMatch?.groupValues?.get(1) ?: addMatch?.groupValues?.get(1) ?: return null
