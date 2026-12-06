@@ -60,8 +60,13 @@ object BrowserScriptEngine {
         val id = nextTimerId.getAndIncrement()
         val extraArgs = args.drop(2)
         val task = Runnable {
-            synchronized(this) { invokeCallback(callback, extraArgs) }
-            if (!repeating) timers.remove(id)
+            try {
+                synchronized(this) { invokeCallback(callback, extraArgs) }
+            } catch (_: Exception) {
+                // A page callback must not terminate the shared timer thread.
+            } finally {
+                if (!repeating) timers.remove(id)
+            }
         }
         val future = if (repeating) {
             timerExecutor.scheduleAtFixedRate(task, delay, delay.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
