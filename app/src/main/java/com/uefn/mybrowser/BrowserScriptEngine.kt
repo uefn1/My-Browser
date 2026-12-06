@@ -1055,6 +1055,8 @@ object BrowserScriptEngine {
         if (function.observedArgumentTypes != signature) {
             function.observedArgumentTypes = signature
             function.callCount = 0
+            function.observedReturnType = null
+            function.returnTypeChanged = false
         }
         function.callCount++
         val local = Environment(function.closure)
