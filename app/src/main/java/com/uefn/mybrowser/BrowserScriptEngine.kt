@@ -801,17 +801,22 @@ object BrowserScriptEngine {
                 val declared = declaration.size > 1 && declaration.first() in setOf("let", "const", "var")
                 val variable = declaration.lastOrNull() ?: return
                 val iterable = evaluateExpression(right, environment)
-                val values: List<Any?> = when {
-                    operator.second == "in" -> when (iterable) {
+                val values: List<Any?> = if (operator.second == "in") {
+                    when (iterable) {
                         is Map<*, *> -> iterable.keys.toList()
                         is List<*> -> iterable.indices.map { it.toString() }
                         is String -> iterable.indices.map { it.toString() }
                         else -> emptyList()
                     }
-                    iterable is List<*> -> iterable.toList()
-                    iterable is String -> iterable.map { it.toString() }
-                    is Map<*, *> -> iterable.entries.map { linkedMapOf("0" to it.key, "1" to it.value, "length" to 2) }
-                    else -> emptyList()
+                } else {
+                    when (iterable) {
+                        is List<*> -> iterable.toList()
+                        is String -> iterable.map { it.toString() }
+                        is Map<*, *> -> iterable.entries.map { entry ->
+                            linkedMapOf<String, Any?>("0" to entry.key, "1" to entry.value, "length" to 2)
+                        }
+                        else -> emptyList()
+                    }
                 }
                 var guard = 0
                 for (value in values) {
@@ -848,7 +853,7 @@ object BrowserScriptEngine {
                     else if (c == '\\') escaped = true
                     else if (c == quote) quote = '\u0000'
                 } else when {
-                    c == '"' || c == '\\'' -> quote = c
+                    c == '"' || c == '\'' -> quote = c
                     c == '(' || c == '[' || c == '{' -> depth++
                     c == ')' || c == ']' || c == '}' -> depth--
                     depth == 0 && header.startsWith(" of ", index) -> return index + 1 to "of"
