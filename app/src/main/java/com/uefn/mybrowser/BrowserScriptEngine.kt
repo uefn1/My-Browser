@@ -1061,22 +1061,8 @@ object BrowserScriptEngine {
             local.values[name] = args.getOrNull(index) ?: Undefined
         }
 
-        // Tier-up only expression-bodied numeric returns. The numeric compiler
-        // still validates supported syntax and transparently falls back.
-        val body = function.body.trim()
-        if (function.callCount >= FUNCTION_HOT_THRESHOLD &&
-            args.all { it is Number } &&
-            body.startsWith("return ") && body.endsWith(";")) {
-            val expression = body.removePrefix("return ").dropLast(1).trim()
-            val result = evaluateExpression(expression, local)
-            if (result is Number) return result
-        }
-        return try {
-            runProgram(function.body, local)
-            Undefined
-        } catch (result: ReturnSignal) {
-            result.result
-        }
+        return Parser(emptyList(), function.closure)
+            .invokeFunctionBody(function, args, thisValue, local)
     }
 
     private fun addListener(element: DomElement, type: String, callback: Any?) {
@@ -1249,6 +1235,30 @@ object BrowserScriptEngine {
             while (current().kind != 4) {
                 check(++statementCount <= 50_000) { "Execution limit exceeded" }
                 statement()
+            }
+        }
+
+        fun invokeFunctionBody(
+            function: FunctionValue,
+            args: List<Any?>,
+            thisValue: Any?,
+            local: Environment
+        ): Any? {
+            val body = function.body.trim()
+            // Only a simple return expression with numeric arguments can tier up.
+            // Evaluate it exactly once; unsupported expressions use the interpreter
+            // through evaluateExpression's normal fallback path.
+            if (function.callCount >= FUNCTION_HOT_THRESHOLD &&
+                args.all { it is Number } &&
+                body.startsWith("return ") && body.endsWith(";")) {
+                val expression = body.removePrefix("return ").dropLast(1).trim()
+                return evaluateExpression(expression, local)
+            }
+            return try {
+                runProgram(function.body, local)
+                Undefined
+            } catch (result: ReturnSignal) {
+                result.result
             }
         }
 
