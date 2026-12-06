@@ -5,14 +5,17 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class BrowserScriptEnginePowerTest {
-    private fun evaluateIntoBody(expression: String): String {
+    private fun evaluateIntoBody(expression: String): String =
+        executeIntoBody("document.body.textContent = $expression;")
+
+    private fun executeIntoBody(script: String): String {
         val root = DomElement("#document")
         val html = DomElement("html")
         val body = DomElement("body")
         root.appendChild(html)
         html.appendChild(body)
         val document = BrowserDocument(root, "test")
-        BrowserScriptEngine.execute("document.body.textContent = $expression;", document)
+        BrowserScriptEngine.execute(script, document)
         return body.getTextContent()
     }
 
@@ -88,11 +91,11 @@ class BrowserScriptEnginePowerTest {
 
     @Test
     fun hotNumericLoopConditionRunsWithChangingNumericVariable() {
-        assertEquals("5.0", evaluateIntoBody("var x = 0; while (x < 2 + 3) { x++; } x"))
+        assertEquals("5.0", executeIntoBody("var x = 0; while (x < 2 + 3) { x++; } document.body.textContent = x;"))
     }
 
     @Test
     fun hotNumericExpressionFallsBackWhenVariableChangesType() {
-        assertEquals("4.0", evaluateIntoBody("var x = 0; while (x < 4) { x++; if (x === 2) x = '2'; } x"))
+        assertEquals("4.0", executeIntoBody("var x = 0; while (x < 4) { x++; if (x === 2) x = '2'; } document.body.textContent = x;"))
     }
 }
