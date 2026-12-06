@@ -78,8 +78,8 @@ object BrowserScriptEngine {
     private const val MAX_COMPILED_SOURCE_CHARS = 4 * 1024 * 1024
     private const val MAX_CACHEABLE_SCRIPT_CHARS = 256 * 1024
 
-    // Baseline bytecode tier for hot numeric and numeric-comparison expressions.
-    // Unsupported syntax and non-numeric operands fall back to the interpreter.
+    // Tagged-value bytecode tier for hot side-effect-free expressions.
+    // Unsupported syntax falls back to the interpreter.
     private data class NumericIrInstruction(
         val opcode: Int,
         val operand: Double = 0.0,
@@ -108,8 +108,7 @@ object BrowserScriptEngine {
         val instructions: List<NumericInstruction>,
         val maxStackDepth: Int
     )
-    // Numeric bytecode never invokes user code, so a per-thread scratch stack can be
-    // safely reused between executions without cross-thread sharing or per-call allocation.
+    // Bytecode never invokes user code, so each thread can reuse its tagged-value stack.
     private val numericExecutionStack = object : ThreadLocal<Array<Any?>>() {
         override fun initialValue(): Array<Any?> = arrayOfNulls(16)
     }
@@ -119,8 +118,9 @@ object BrowserScriptEngine {
     private const val FUNCTION_HOT_THRESHOLD = 3
     private const val MAX_HOT_NUMERIC_EXPRESSIONS = 256
 
-    // 0=constant, 1=negate, 2..7=arithmetic, 8=unary plus, 9=load number,
-    // 10..17=numeric comparisons, 18=logical not, 19=logical and, 20=logical or.
+    // 0=numeric constant, 1=negate, 2..7=arithmetic, 8=unary plus, 9=load variable,
+    // 10..17=comparisons, 18=logical not, 19=logical and, 20=logical or,
+    // 21=argument load, 22=tagged constant.
     private fun compileNumericExpression(source: String, parameterNames: List<String> = emptyList()): NumericProgram? {
         val tokens = Lexer(source).scan().dropLast(1)
         if (tokens.isEmpty()) return null
@@ -220,9 +220,8 @@ object BrowserScriptEngine {
         return NumericProgram(output, maxStackDepth.coerceAtLeast(1))
     }
 
-    // A small optimizing-compiler pass: fold constant unary/binary operations
-    // in the baseline bytecode before execution. Dynamic operands remain guarded
-    // by the numeric VM and deopt to the interpreter when their types change.
+    // Fold only numeric constant arithmetic and preserve boolean result tags.
+    // Dynamic lexical loads retain guarded environment-owner caches.
     private fun optimizeNumericInstructions(instructions: MutableList<NumericInstruction>) {
         var changed: Boolean
         do {
@@ -238,7 +237,9 @@ object BrowserScriptEngine {
                             8 -> value.operand
                             else -> if (value.operand == 0.0 || value.operand.isNaN()) 1.0 else 0.0
                         }
-                        instructions[index - 1] = NumericInstruction(0, folded)
+                        instructions[index - 1] = if (current.opcode == 18) {
+                            NumericInstruction(22, value = folded != 0.0)
+                        } else NumericInstruction(0, folded)
                         instructions.removeAt(index)
                         changed = true
                         index = (index - 1).coerceAtLeast(0)
@@ -267,7 +268,9 @@ object BrowserScriptEngine {
                                 17 -> if (a <= b) 1.0 else 0.0
                                 else -> Double.NaN
                             }
-                            instructions[index - 2] = NumericInstruction(0, folded)
+                            instructions[index - 2] = if (current.opcode in 10..17) {
+                                NumericInstruction(22, value = folded != 0.0)
+                            } else NumericInstruction(0, folded)
                             instructions.removeAt(index - 1)
                             instructions.removeAt(index - 1)
                             changed = true
@@ -1299,7 +1302,7 @@ object BrowserScriptEngine {
             local: Environment
         ): Any? {
             val body = function.body.trim()
-            // Only a simple return expression with numeric arguments can tier up.
+            // Only a simple, side-effect-free return expression can tier up.
             // Evaluate it exactly once; unsupported expressions use the interpreter
             // through evaluateExpression's normal fallback path.
             if (function.callCount >= FUNCTION_HOT_THRESHOLD &&
