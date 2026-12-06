@@ -35,6 +35,7 @@ object BrowserScriptEngine {
     private class BreakSignal : RuntimeException()
     private class ContinueSignal : RuntimeException()
     private class EventValue(val type: String, val target: DomElement) {
+        var currentTarget: DomElement = target
         var defaultPrevented = false
         var propagationStopped = false
     }
@@ -56,7 +57,8 @@ object BrowserScriptEngine {
         var current: DomElement? = target
         while (current != null) { path += current; current = current.parentElement }
         for (node in path) {
-            listeners[node]?.get(type)?.toList()?.forEach { invokeCallback(it, listOf(event), target) }
+            event.currentTarget = node
+            listeners[node]?.get(type)?.toList()?.forEach { invokeCallback(it, listOf(event), node) }
             if (event.propagationStopped) break
         }
         val inline = target.getAttribute("on" + type)
@@ -209,7 +211,7 @@ object BrowserScriptEngine {
             "location" -> mapOf("href" to "", "assign" to NativeFunction { Undefined })
             "addEventListener" -> NativeFunction { args -> if (args.size > 1) addListener(target.document.getDocumentElement(), string(args[0]), args[1]); Undefined }
             "removeEventListener" -> NativeFunction { args -> if (args.size > 1) removeListener(target.document.getDocumentElement(), string(args[0]), args[1]); Undefined }
-            "setTimeout" -> NativeFunction { args -> invokeCallback(args.firstOrNull(), args.drop(2)); 0 }
+            "setTimeout" -> NativeFunction { args -> invokeCallback(args.firstOrNull(), args.drop(1)); 0 }
             "clearTimeout" -> NativeFunction { Undefined }
             "innerWidth", "outerWidth", "innerHeight", "outerHeight" -> 0
             else -> Undefined
@@ -219,13 +221,13 @@ object BrowserScriptEngine {
         is ClassListValue -> classListProperty(target.element, name)
         is EventValue -> when (name) {
             "type" -> target.type
-            "target", "currentTarget" -> target.target
+            "target", "currentTarget" -> target.currentTarget
             "defaultPrevented" -> target.defaultPrevented
             "preventDefault" -> NativeFunction { target.defaultPrevented = true; Undefined }
             "stopPropagation" -> NativeFunction { target.propagationStopped = true; Undefined }
             else -> Undefined
         }
-        is Map<*, *> -> target[name] ?: Undefined
+        is Map<*, *> -> if (target.containsKey(name)) target[name] else Undefined
         is List<*> -> listProperty(target, name)
         is String -> stringProperty(target, name)
         else -> Undefined
@@ -526,7 +528,8 @@ object BrowserScriptEngine {
         val event = EventValue(type, element)
         var node: DomElement? = element
         while (node != null) {
-            listeners[node]?.get(type)?.toList()?.forEach { invokeCallback(it, listOf(event), element) }
+            event.currentTarget = node
+            listeners[node]?.get(type)?.toList()?.forEach { invokeCallback(it, listOf(event), node) }
             if (event.propagationStopped) break
             node = node.parentElement
         }
