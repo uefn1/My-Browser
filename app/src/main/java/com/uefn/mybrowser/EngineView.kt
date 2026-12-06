@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -20,17 +21,30 @@ import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.RadioButton
+import android.text.InputType
+import android.text.TextWatcher
+import android.text.Editable
+import java.net.URLEncoder
+import java.util.IdentityHashMap
 import java.util.concurrent.Executors
 
-class EngineView(context: Context) : View(context) {
+class EngineView(context: Context) : ViewGroup(context) {
     private data class TextPart(val value:String,val href:String?,val style:CssStyle)
     private sealed class SourceItem
     private data class TextSource(val parts:List<TextPart>,val style:CssStyle):SourceItem()
     private data class ImageSource(val url:String,val alt:String,val style:CssStyle,var bitmap:Bitmap?=null):SourceItem()
+    private data class ControlSource(val element:DomElement,val view:View,val style:CssStyle):SourceItem()
     private sealed class LayoutItem
     private data class TextLayout(val text:CharSequence,val layout:StaticLayout,val left:Float,val top:Float,
         val background:Int?,val backgroundRect:RectF):LayoutItem()
     private data class ImageLayout(val source:ImageSource,val rect:RectF):LayoutItem()
+    private data class ControlLayout(val source:ControlSource,val rect:RectF):LayoutItem()
 
     private val density=resources.displayMetrics.density
     private val scaledDensity=resources.displayMetrics.scaledDensity
@@ -43,11 +57,16 @@ class EngineView(context: Context) : View(context) {
     private var navigate:(String)->Unit = {}
     private var generation=0
     private var contentHeight=0
+    private var currentPage:EnginePage?=null
+    private val controlValues=IdentityHashMap<DomElement,String>()
 
-    init { setBackgroundColor(Color.WHITE); isClickable=true }
+    init { setBackgroundColor(Color.WHITE); isClickable=true; setWillNotDraw(false) }
 
     fun show(page:EnginePage,onNavigate:(String)->Unit) {
         generation++
+        removeAllViews()
+        currentPage=page
+        controlValues.clear()
         sourceItems.clear()
         layoutItems= emptyList()
         pageUrl=page.baseUrl
@@ -63,6 +82,7 @@ class EngineView(context: Context) : View(context) {
         if(node.tagName in setOf("#text","head","title","script","style","meta","link","noscript")) return
         val style=CssEngine.style(node,page.styles,inherited)
         if(style.displayNone || style.visibilityHidden) return
+        if(node.tagName in CONTROL_TAGS) { addControl(node,style,page); return }
         if(node.tagName=="img") { addImage(node,style,page.baseUrl,requestGeneration,linkHref); return }
         val href=if(node.tagName=="a") node.getAttribute("href") ?: linkHref else linkHref
         if(isBlockElement(node,style)) {
@@ -72,6 +92,7 @@ class EngineView(context: Context) : View(context) {
             node.children.forEach { child ->
                 val childStyle=CssEngine.style(child,page.styles,style)
                 when {
+                    child.tagName in CONTROL_TAGS -> addNode(child,style,page,requestGeneration,href)
                     child.tagName=="img" -> addNode(child,style,page,requestGeneration,href)
                     isBlockElement(child,childStyle) -> addNode(child,style,page,requestGeneration,href)
                     child.tagName in setOf("script","style","meta","link","noscript") -> Unit
@@ -93,7 +114,7 @@ class EngineView(context: Context) : View(context) {
         if(node.tagName=="#text") { if(node.ownText.isNotEmpty()) out += TextPart(node.ownText,href,inherited); return }
         val style=CssEngine.style(node,page.styles,inherited)
         if(style.displayNone || style.visibilityHidden || isBlockElement(node,style)) return
-        if(node.tagName in setOf("img","script","style")) return
+        if(node.tagName in CONTROL_TAGS || node.tagName in setOf("img","script","style")) return
         if(node.tagName=="br") { out += TextPart("\n",href,style); return }
         val next=if(node.tagName=="a") node.getAttribute("href") ?: href else href
         node.children.forEach { collectInline(it,style,next,page,out) }
@@ -103,9 +124,84 @@ class EngineView(context: Context) : View(context) {
         if(node.tagName=="img") { addImage(node,CssEngine.style(node,page.styles,inherited),page.baseUrl,requestGeneration,href); return }
         val style=CssEngine.style(node,page.styles,inherited)
         if(style.displayNone || style.visibilityHidden || isBlockElement(node,style)) return
-        if(node.tagName in setOf("script","style")) return
+        if(node.tagName in CONTROL_TAGS || node.tagName in setOf("script","style")) return
         val next=if(node.tagName=="a") node.getAttribute("href") ?: href else href
         node.children.forEach { collectInlineImages(it,style,next,page,requestGeneration) }
+    }
+
+    private fun addControl(node:DomElement,style:CssStyle,page:EnginePage) {
+        val type=node.getAttribute("type").orEmpty().lowercase()
+        val label=node.getAttribute("value") ?: node.getTextContent().trim()
+        val view:View = when {
+            node.tagName=="button" || type in setOf("submit","button","reset","image") ->
+                Button(context).apply { text=label.ifBlank { "Submit" }; isAllCaps=false; textSize=14f }
+            type=="checkbox" -> CheckBox(context)
+            type=="radio" -> RadioButton(context)
+            else -> EditText(context).apply {
+                hint=node.getAttribute("placeholder").orEmpty()
+                setText(node.getAttribute("value").orEmpty())
+                textSize=16f
+                setSingleLine(node.tagName!="textarea")
+                inputType=when(type) {
+                    "number" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                    "email" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                    "url" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                    "password" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    else -> InputType.TYPE_CLASS_TEXT
+                }
+                setPadding(dp(12),dp(8),dp(12),dp(8))
+            }
+        }
+        if(view is android.widget.TextView) view.setTextColor(style.color ?: Color.rgb(32,33,36))
+        style.backgroundColor?.let { view.setBackgroundColor(it) }
+        if(view is EditText) {
+            controlValues[node]=view.text.toString()
+            view.addTextChangedListener(object:TextWatcher {
+                override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) {
+                    controlValues[node]=s?.toString().orEmpty()
+                    BrowserScriptEngine.dispatchEvent(page.document,node,"input")
+                }
+                override fun afterTextChanged(s:Editable?) {}
+            })
+            view.setOnEditorActionListener { _, action, _ ->
+                if(action==EditorInfo.IME_ACTION_SEARCH || action==EditorInfo.IME_ACTION_GO || action==EditorInfo.IME_ACTION_DONE) {
+                    BrowserScriptEngine.dispatchEvent(page.document,node,"change")
+                    submitForm(node)
+                    true
+                } else false
+            }
+        }
+        view.setOnClickListener {
+            BrowserScriptEngine.dispatchEvent(page.document,node,"click")
+            if(type=="submit" || (node.tagName=="button" && type!="button" && type!="reset")) submitForm(node)
+        }
+        addView(view,LayoutParams(LayoutParams.WRAP_CONTENT,LayoutParams.WRAP_CONTENT))
+        sourceItems += ControlSource(node,view,style)
+    }
+
+    private fun submitForm(control:DomElement) {
+        val page=currentPage ?: return
+        var form:DomElement?=control
+        while(form!=null && form.tagName!="form") form=form.parentElement
+        if(form==null) {
+            val value=controlValues[control].orEmpty()
+            if(value.isNotBlank()) navigate("https://www.google.com/search?q="+URLEncoder.encode(value,"UTF-8"))
+            return
+        }
+        if(!BrowserScriptEngine.dispatchEvent(page.document,form,"submit")) return
+        val action=try { URLResolver.resolve(page.baseUrl,form.getAttribute("action") ?: page.baseUrl) } catch(_:Exception) { page.baseUrl }
+        val fields=form.descendants().filter { it.tagName in setOf("input","textarea","select") }.mapNotNull { field ->
+            val name=field.getAttribute("name").orEmpty()
+            val type=field.getAttribute("type").orEmpty().lowercase()
+            if(name.isBlank() || field.hasAttribute("disabled") || (type in setOf("checkbox","radio") && !field.hasAttribute("checked"))) null
+            else name to (controlValues[field] ?: field.getAttribute("value").orEmpty())
+        }.toList()
+        val query=fields.joinToString("&") { URLEncoder.encode(it.first,"UTF-8")+"="+URLEncoder.encode(it.second,"UTF-8") }
+        val target=if(form.getAttribute("method").orEmpty().lowercase()!="post") {
+            if(query.isBlank()) action else action+(if(action.contains("?")) "&" else "?")+query
+        } else action
+        navigate(target)
     }
 
     private fun addImage(node:DomElement,style:CssStyle,baseUrl:String,requestGeneration:Int,href:String?) {
@@ -165,6 +261,22 @@ class EngineView(context: Context) : View(context) {
                         y+=layout.height+pad*2+marginBottom
                     }
                 }
+                is ControlSource -> {
+                    val style=item.style
+                    val defaultWidth=if(item.view is Button || item.view is CheckBox || item.view is RadioButton) dp(150) else minOf(contentWidth,dp(420))
+                    val requested=style.widthDp?.let { dp(it) }
+                        ?: style.widthPercent?.let { (contentWidth*it/100f).toInt() }
+                        ?: defaultWidth
+                    val limit=style.maxWidthDp?.let { dp(it) } ?: contentWidth
+                    val w=requested.coerceIn(1,contentWidth).coerceAtMost(limit.coerceAtLeast(1))
+                    val h=style.heightDp?.let { dp(it) } ?: if(item.view is EditText) dp(48) else dp(44)
+                    y+=dp(style.marginTopDp).toFloat()
+                    val left=paddingLeft+if(style.align=="center" || style.justifyContent=="center") ((contentWidth-w)/2f) else 0f
+                    val rect=RectF(left,y,left+w,y+h)
+                    result += ControlLayout(item,rect)
+                    item.view.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY))
+                    y+=h+dp(style.marginBottomDp)
+                }
                 is ImageSource -> {
                     val marginTop=dp(item.style.marginTopDp).toFloat()
                     val marginBottom=dp(item.style.marginBottomDp).toFloat()
@@ -187,6 +299,13 @@ class EngineView(context: Context) : View(context) {
         contentHeight=(y+paddingBottom).toInt().coerceAtLeast(paddingTop+paddingBottom)
         layoutItems=result
         setMeasuredDimension(width,resolveSize(contentHeight,heightMeasureSpec))
+    }
+
+    override fun onLayout(changed:Boolean,left:Int,top:Int,right:Int,bottom:Int) {
+        layoutItems.filterIsInstance<ControlLayout>().forEach { item ->
+            val r=item.rect
+            item.source.view.layout(r.left.toInt(),r.top.toInt(),r.right.toInt(),r.bottom.toInt())
+        }
     }
 
     private fun buildText(parts:List<TextPart>,baseFontSize:Float):SpannableStringBuilder {
@@ -229,6 +348,7 @@ class EngineView(context: Context) : View(context) {
                         backgroundPaint.alpha=(item.source.style.opacity*255).toInt().coerceIn(0,255); canvas.drawBitmap(bitmap,null,item.rect,backgroundPaint); backgroundPaint.alpha=255
                     }
                 }
+                is ControlLayout -> Unit
             }
         }
     }
@@ -265,5 +385,6 @@ class EngineView(context: Context) : View(context) {
         private val BLOCK_TAGS=setOf("body","div","p","section","article","main","header","footer","nav","aside",
             "h1","h2","h3","h4","h5","h6","ul","ol","li","blockquote","pre","table","tr","td","th","form")
         private val INLINE_TAGS=setOf("a","span","b","strong","i","em","u","small","sub","sup","code","label")
+        private val CONTROL_TAGS=setOf("input","textarea","button","select")
     }
 }
