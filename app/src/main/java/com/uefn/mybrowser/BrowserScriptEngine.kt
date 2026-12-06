@@ -133,7 +133,7 @@ object BrowserScriptEngine {
         for (instruction in output) {
             if (instruction.opcode == 0 || instruction.opcode == 9) stackDepth++
             else {
-                val needed = if (instruction.opcode == 1 || instruction.opcode == 8) 1 else 2
+                val needed = if (instruction.opcode == 1 || instruction.opcode == 8 || instruction.opcode == 18) 1 else 2
                 if (stackDepth < needed) return null
                 stackDepth += 1 - needed
             }
