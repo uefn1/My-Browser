@@ -1471,11 +1471,11 @@ object BrowserScriptEngine {
         }
 
         private fun factor(): Any? {
-            var left = power()
+            var left = unary()
             while (eat("*", "/", "%")) {
                 val operator = tokens[index - 1].text
                 val a = resolve(left)
-                val b = resolve(power())
+                val b = resolve(unary())
                 left = if (evaluating) binary(a, operator, b) else Undefined
             }
             return left
