@@ -209,10 +209,18 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun repeatedSimpleForLoopTiersUpWithCompiledConditionAndUpdate() {
+        assertEquals(
+            "12.0",
+            executeIntoBody("var total = 0; for (var i = 0; i < 4; i++) { total += i; } total = 0; for (var i = 0; i < 4; i++) { total += i; } document.body.textContent = total;")
+        )
+    }
+
+    @Test
     fun repeatedWhileLoopSupportsCompiledCompoundUpdate() {
         assertEquals(
             "10.0",
-            executeIntoBody("var total = 0; while (total < 10) { total += 1; } total = 0; while (total < 10) { total += 2; } document.body.textContent = total;")
+            executeIntoBody("var total = 0; while (total < 10) { total += 2; } total = 0; while (total < 10) { total += 2; } document.body.textContent = total;")
         )
     }
 
