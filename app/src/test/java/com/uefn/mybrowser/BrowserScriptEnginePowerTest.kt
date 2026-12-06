@@ -201,6 +201,22 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun repeatedSimpleWhileLoopTiersUpToTaggedBytecode() {
+        assertEquals(
+            "4.0",
+            executeIntoBody("var i = 0; while (i < 2) { i++; } i = 0; while (i < 4) { i++; } document.body.textContent = i;")
+        )
+    }
+
+    @Test
+    fun repeatedWhileLoopSupportsCompiledCompoundUpdate() {
+        assertEquals(
+            "10.0",
+            executeIntoBody("var total = 0; while (total < 2) { total += 1; } total = 0; while (total < 10) { total += 2; } document.body.textContent = total;")
+        )
+    }
+
+    @Test
     fun hotNumericExpressionFallsBackWhenVariableChangesType() {
         assertEquals("4.0", executeIntoBody("var x = 0; while (x < 4) { x++; if (x === 2) x = '2'; } document.body.textContent = x;"))
     }
