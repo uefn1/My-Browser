@@ -1540,9 +1540,9 @@ object BrowserScriptEngine {
         }
 
         private fun executeHotFor(conditionSource: String, updateSource: String, bodySource: String): Boolean? {
+            val body = bodySource.trim()
             val incrementMatch = Regex("""^([A-Za-z_$][\w$]*)\s*\+\+$""").matchEntire(updateSource.trim())
             val addMatch = Regex("""^([A-Za-z_$][\w$]*)\s*\+=\s*(.+)$""").matchEntire(updateSource.trim())
-            val addMatch = Regex("""^([A-Za-z_$][\\w$]*)\\s*\\+=\\s*(.+)$""").matchEntire(updateSource.trim())
             val variable = incrementMatch?.groupValues?.get(1) ?: addMatch?.groupValues?.get(1) ?: return null
             if (environment.findOwner(variable) == null) return null
             val key = "for|" + conditionSource.trim() + "|" + updateSource.trim() + "|" + body
