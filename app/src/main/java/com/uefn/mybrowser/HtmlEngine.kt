@@ -24,7 +24,7 @@ object HtmlEngine {
                 try { externalText(URLResolver.resolve(baseUrl,source)) } catch(_:Exception){ null }
             } else script.getTextContent()
             if (!code.isNullOrBlank() && code.length<=1_000_000) {
-                try { BrowserScriptEngine.execute(code,document,baseUrl) } catch(_:Exception) {}
+                try { BrowserScriptEngine.execute(code,document) } catch(_:Exception) {}
             }
         }
         // Run listeners after all synchronous page scripts have completed.
