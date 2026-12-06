@@ -76,7 +76,7 @@ object BrowserScriptEngine {
         val precedence = mapOf(
             // Exponentiation binds more tightly than a leading unary sign in JavaScript:
             // -2 ** 2 is parsed as -(2 ** 2), while 2 ** -2 is valid.
-            "**" to 5, "u+" to 4, "u-" to 4,
+            "**" to 5, "u+" to 4, "u-" to 4, "u!" to 4,
             "*" to 3, "/" to 3, "%" to 3,
             "+" to 2, "-" to 2,
             ">" to 1, "<" to 1, ">=" to 1, "<=" to 1,
@@ -107,14 +107,14 @@ object BrowserScriptEngine {
                 operators.removeAt(operators.lastIndex)
                 expectOperand = false
             } else {
-                val normalized = if (expectOperand && (op == "+" || op == "-")) "u$op" else op
+                val normalized = if (expectOperand && op in setOf("+", "-", "!")) "u$op" else op
                 if (normalized !in precedence) return null
-                if (expectOperand && normalized !in setOf("u+", "u-")) return null
+                if (expectOperand && normalized !in setOf("u+", "u-", "u!")) return null
                 while (operators.isNotEmpty() && operators.last() != "(") {
                     val top = operators.last()
                     val topPrec = precedence[top] ?: break
                     val currentPrec = precedence[normalized] ?: break
-                    val rightAssociative = normalized == "**" || normalized == "u+" || normalized == "u-"
+                    val rightAssociative = normalized == "**" || normalized == "u+" || normalized == "u-" || normalized == "u!"
                     if (topPrec > currentPrec || (topPrec == currentPrec && !rightAssociative)) {
                         emitNumericOperator(operators.removeAt(operators.lastIndex), output)
                     } else break
@@ -140,13 +140,14 @@ object BrowserScriptEngine {
         }
         if (stackDepth != 1) return null
         val lastOpcode = output.last().opcode
-        return NumericProgram(output, lastOpcode in 10..17)
+        return NumericProgram(output, lastOpcode in 10..18)
     }
 
     private fun emitNumericOperator(operator: String, output: MutableList<NumericInstruction>) {
         val opcode = when (operator) {
             "u-" -> 1
             "u+" -> 8
+            "u!" -> 18
             "+" -> 2
             "-" -> 3
             "*" -> 4
@@ -180,6 +181,7 @@ object BrowserScriptEngine {
                 }
                 8 -> Unit
                 1 -> stack[size - 1] = -stack[size - 1]
+                18 -> stack[size - 1] = if (stack[size - 1] == 0.0 || stack[size - 1].isNaN()) 1.0 else 0.0
                 else -> {
                     val right = stack[--size]
                     val left = stack[size - 1]
