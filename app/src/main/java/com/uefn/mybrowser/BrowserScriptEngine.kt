@@ -750,7 +750,9 @@ object BrowserScriptEngine {
             list.getOrNull(if (index < 0) list.size + index else index) ?: Undefined
         }
         "findIndex" -> NativeFunction { args ->
-            list.indexOfFirst { truthy(invokeCallback(args.firstOrNull(), listOf(it, list.indexOf(it), list))) }
+            list.indices.firstOrNull { index ->
+                truthy(invokeCallback(args.firstOrNull(), listOf(list[index], index, list)))
+            } ?: -1
         }
         "findLast" -> NativeFunction { args ->
             list.indices.reversed().firstOrNull { truthy(invokeCallback(args.firstOrNull(), listOf(list[it], it, list))) }
