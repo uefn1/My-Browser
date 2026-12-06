@@ -1,25 +1,31 @@
-# My-Browser — Independent Android Browser Prototype
+# My-Browser — Independent Android Browser Engine
 
-This experimental browser does **not** embed Android WebView and does not use Chromium as its page engine.
+This project deliberately does **not** use Chromium, Android System WebView, GeckoView, or another embedded browser engine. The page pipeline is implemented in this repository.
 
-## Implemented components
+## Engine architecture
 
-- **NetworkEngine** — HTTP/HTTPS retrieval, redirect handling, gzip decoding, java.net cookie management, bounded in-memory response cache, resource size limits.
-- **HtmlEngine** — purpose-built HTML tokenizer/parser for a subset of HTML elements, attributes, comments, raw script/style blocks and common character entities.
-- **EngineDom / CssEngine** — a small mutable DOM tree, basic DOM queries and text/HTML mutation, tag/class/id selectors, and a limited set of CSS text, color, spacing and display properties.
-- **BrowserScriptEngine** — embedded Rhino JavaScript runtime with an instruction budget and Java class visibility restricted to the app's DOM bridge classes.
-- **EngineView** — custom Android Canvas renderer with block layout, text shaping/wrapping, link hit-testing and asynchronously fetched raster images.
+| Layer | Implementation |
+|---|---|
+| Navigation and browser UI | Kotlin / Android Views |
+| HTTP retrieval, redirects, cache and cookies | Project-owned `NetworkEngine` |
+| TLS and socket primitives | Android Java networking / platform TLS provider (not a browser engine) |
+| HTML tokenization and DOM tree | Project-owned `HtmlEngine` and `EngineDom` |
+| CSS parsing and style resolution | Project-owned `CssEngine` |
+| JavaScript execution | Mozilla Rhino runtime, isolated behind `BrowserScriptEngine` (not Chromium V8) |
+| Layout, text and raster rendering | Project-owned `EngineView` using Android Canvas / text primitives |
 
-## Current limits
+The native Canvas and Android text APIs are rendering primitives; they do not load or render web pages through WebView.
 
-This is an early-stage engine, not a standards-compliant replacement for a modern browser. CSS cascade/layout is deliberately partial. JavaScript has a small DOM bridge but no browser event loop, timers, fetch, XMLHttpRequest, full event model, or complete Web API. Forms, tables, SVG, video/audio, fonts, responsive layout, advanced selectors, CSS Grid/Flexbox, service workers, HTTP/2/3 tuning and robust HTML error recovery are not implemented. TLS and sockets use Android's Java networking/TLS platform, while parsing, DOM, script execution and page rendering are separate from Chromium.
+## Current limitations
 
-HTTP is enabled because this is a browser prototype; plain HTTP traffic is not encrypted. Prefer HTTPS for sensitive sites.
+This is an early independent browser engine, not a standards-compliant replacement for mature browsers. The HTML parser, CSS cascade/layout, DOM and Web APIs are intentionally partial. There is no full event loop, timers, fetch/XHR, full event model, CSS Grid/Flexbox, SVG, video/audio, service workers, HTTP/2 or HTTP/3 implementation. JavaScript currently uses Rhino rather than a custom JavaScript VM. TLS cryptography and low-level socket behavior are provided by Android's platform libraries; they are not reimplemented.
 
-## Build
+## Build and verification
 
-GitHub Actions builds a debug APK and publishes it as the MyBrowser-debug-apk workflow artifact. The APK is a prototype build and has not yet been validated on a physical Android device.
+GitHub Actions runs a source-level guard that fails if Android WebView, Chromium, or another embedded browser engine is introduced into the app source/dependencies, then builds a debug APK and publishes it as the `MyBrowser-debug-apk` artifact.
+
+The APK still requires successful CI and physical-device testing before it can be considered installable and stable.
 
 ## Performance
 
-No “faster than every browser” claim is made. Meaningful speed comparisons require repeatable tests across identical devices, pages, network conditions and cache states. The current implementation prioritizes a small independently implemented pipeline; compatibility and performance still need substantial work.
+No claim is made that this engine is faster than every browser. Speed must be established with repeatable benchmarks on the same device, page set, network and cache conditions. A small custom pipeline can reduce overhead on simple pages, but the current feature coverage is much narrower than Chromium-based browsers.
