@@ -3,6 +3,7 @@ package com.uefn.mybrowser
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.WeakHashMap
+import kotlin.math.pow
 
 /**
  * A project-owned JavaScript interpreter for the browser's supported language subset.
