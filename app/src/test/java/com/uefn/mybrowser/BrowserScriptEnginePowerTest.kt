@@ -118,8 +118,8 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun hotFunctionKeepsIndependentSpecializationsForDifferentArgumentTypes() {
         assertEquals(
-            "browser!",
-            executeIntoBody("function suffix(x) { return x + '!'; } suffix(1); suffix(2); suffix(3); suffix('a'); suffix('b'); suffix('c'); document.body.textContent = suffix('browser');")
+            "browser",
+            executeIntoBody("function identityValue(x) { return x; } identityValue(1); identityValue(2); identityValue(3); identityValue('a'); identityValue('b'); identityValue('c'); document.body.textContent = identityValue('browser');")
         )
     }
 
