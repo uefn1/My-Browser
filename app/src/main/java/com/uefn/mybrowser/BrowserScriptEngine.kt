@@ -155,7 +155,7 @@ object BrowserScriptEngine {
                         val rightAssociative = normalized == "**" || normalized == "u+"
                             || normalized == "u-" || normalized == "u!"
                         if (topPrec > currentPrec || (topPrec == currentPrec && !rightAssociative)) {
-                            emitNumericOperator(operators.removeAt(operators.lastIndex), output)
+                            emitNumericOperator(operators.removeAt(operators.lastIndex), ir)
                         } else break
                     }
                 }
