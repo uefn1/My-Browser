@@ -430,6 +430,43 @@ object BrowserScriptEngine {
         return true
     }
 
+    // A do-while tier for a single local increment/update. The body runs before
+    // the condition, preserving do-while's mandatory first iteration.
+    private fun runHotNumericDoWhileLoop(conditionSource: String, bodySource: String, environment: Environment): Boolean? {
+        val body = bodySource.trim().removePrefix("{").removeSuffix("}").trim().removeSuffix(";").trim()
+        val incrementMatch = Regex("""^([A-Za-z_$][\\w$]*)\\s*\\+\\+$""").matchEntire(body)
+        val addMatch = Regex("""^([A-Za-z_$][\\w$]*)\\s*\\+=\\s*(.+)$""").matchEntire(body)
+        val variable = incrementMatch?.groupValues?.get(1) ?: addMatch?.groupValues?.get(1) ?: return null
+        if (environment.findOwner(variable) == null) return null
+        val key = "do|" + conditionSource.trim() + "|" + body
+        val entry = hotLoops.getOrPut(key) { HotLoopEntry() }
+        entry.hits++
+        if (!entry.attempted && entry.hits >= 2) {
+            entry.attempted = true
+            val condition = compileNumericExpression(conditionSource)
+            val update = if (incrementMatch != null) null else compileNumericExpression(addMatch!!.groupValues[2])
+            if (condition != null && (incrementMatch != null || update != null)) {
+                entry.program = LoopProgram(condition, variable, update, incrementMatch != null)
+            }
+        }
+        while (hotLoops.size > MAX_HOT_LOOPS) {
+            val iterator = hotLoops.entries.iterator()
+            if (!iterator.hasNext()) break
+            iterator.next()
+            iterator.remove()
+        }
+        val program = entry.program ?: return null
+        var guard = 0
+        do {
+            check(++guard <= 10_000) { "Loop limit exceeded" }
+            val current = environment.get(program.variable)
+            val next = if (program.increment) number(current) + 1.0
+                else binary(current, "+", executeNumericProgram(program.update!!, environment))
+            environment.set(program.variable, next)
+        } while (truthy(executeNumericProgram(program.condition, environment)))
+        return true
+    }
+
     private fun runHotNumericExpression(source: String, environment: Environment): Any? {
         val entry = hotNumericExpressions.getOrPut(source) { HotNumericEntry() }
         entry.hits++
@@ -1484,13 +1521,16 @@ object BrowserScriptEngine {
                     val condition = parenthesizedSource()
                     eat(";")
                     if (evaluating) {
-                        var guard = 0
-                        do {
-                            check(++guard <= 10_000) { "Loop limit exceeded" }
-                            try { runProgram(body, environment) }
-                            catch (_: ContinueSignal) { }
-                            catch (_: BreakSignal) { break }
-                        } while (truthy(evaluateExpression(condition, environment)))
+                        val compiled = runHotNumericDoWhileLoop(condition, body, environment)
+                        if (compiled == null) {
+                            var guard = 0
+                            do {
+                                check(++guard <= 10_000) { "Loop limit exceeded" }
+                                try { runProgram(body, environment) }
+                                catch (_: ContinueSignal) { }
+                                catch (_: BreakSignal) { break }
+                            } while (truthy(evaluateExpression(condition, environment)))
+                        }
                     }
                 }
                 eat("for") -> {
