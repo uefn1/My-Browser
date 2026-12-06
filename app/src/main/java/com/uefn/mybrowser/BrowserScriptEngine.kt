@@ -46,6 +46,9 @@ object BrowserScriptEngine {
         var observedArgumentTypes: String? = null
         var observedReturnType: String? = null
         var returnTypeChanged: Boolean = false
+        var numericCompilationAttempted: Boolean = false
+        var optimizedReturnExpression: String? = null
+        var optimizedReturnProgram: NumericProgram? = null
     }
     private class NativeFunction(val invoke: (List<Any?>) -> Any?)
     private class DocumentValue(val document: BrowserDocument)
@@ -1275,7 +1278,20 @@ object BrowserScriptEngine {
                 args.all { it is Number } &&
                 body.startsWith("return ") && body.endsWith(";")) {
                 val expression = body.removePrefix("return ").dropLast(1).trim()
-                val result = evaluateExpression(expression, local)
+                // Compile a stable, side-effect-free numeric return expression once per
+                // function. The VM's environment guards are refreshed for each call,
+                // because every invocation receives a fresh local parameter environment.
+                if (!function.numericCompilationAttempted) {
+                    function.numericCompilationAttempted = true
+                    function.optimizedReturnExpression = expression
+                    function.optimizedReturnProgram = compileNumericExpression(expression)
+                }
+                val program = function.optimizedReturnProgram
+                    .takeIf { function.optimizedReturnExpression == expression }
+                val compiledResult = program?.let { executeNumericProgram(it, local) }
+                // A failed guard (for example, a non-numeric captured variable) deopts
+                // to the ordinary expression evaluator without changing JS semantics.
+                val result = compiledResult ?: evaluateExpression(expression, local)
                 val resultType = typeOf(result)
                 val previousType = function.observedReturnType
                 if (previousType == null) {
