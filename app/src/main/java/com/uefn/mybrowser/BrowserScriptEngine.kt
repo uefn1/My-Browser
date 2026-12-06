@@ -74,7 +74,9 @@ object BrowserScriptEngine {
         val output = mutableListOf<NumericInstruction>()
         val operators = mutableListOf<String>()
         val precedence = mapOf(
-            "u+" to 5, "u-" to 5, "**" to 4,
+            // Exponentiation binds more tightly than a leading unary sign in JavaScript:
+            // -2 ** 2 is parsed as -(2 ** 2), while 2 ** -2 is valid.
+            "**" to 5, "u+" to 4, "u-" to 4,
             "*" to 3, "/" to 3, "%" to 3,
             "+" to 2, "-" to 2,
             ">" to 1, "<" to 1, ">=" to 1, "<=" to 1,
