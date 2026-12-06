@@ -10,6 +10,7 @@ import java.net.URLConnection
 import java.nio.charset.Charset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Callable
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import java.util.zip.InflaterInputStream
@@ -27,7 +28,7 @@ object NetworkEngine {
 
     fun setUserAgent(value:String) {
         val normalized=value.trim()
-        if(normalized.isNotEmpty()) userAgentValue=normalized
+        if(normalized.isNotEmpty() && normalized!=userAgentValue) { userAgentValue=normalized; cache.clear() }
     }
 
     fun getUserAgent():String=userAgentValue
@@ -59,8 +60,8 @@ object NetworkEngine {
             }
         }
         val prefetched=ConcurrentHashMap<String,String>()
-        resources.take(48).map { resourceUrl ->
-            resourceWorkers.submit {
+        val tasks=resources.take(48).map { resourceUrl ->
+            Callable {
                 try {
                     val item=fetch(resourceUrl,TEXT_RESOURCE_LIMIT)
                     val type=item.second.substringBefore(';').trim().lowercase()
@@ -71,7 +72,9 @@ object NetworkEngine {
                     }
                 } catch(_:Exception) {}
             }
-        }.forEach { future -> try { future.get(20,TimeUnit.SECONDS) } catch(_:Exception) { future.cancel(true) } }
+        }
+        // A single deadline bounds the whole resource-preload phase.
+        resourceWorkers.invokeAll(tasks,25,TimeUnit.SECONDS)
         return HtmlEngine.parse(response.third,html) { resourceUrl ->
             prefetched[resourceUrl] ?: try {
                 val item=fetch(resourceUrl,TEXT_RESOURCE_LIMIT)
@@ -114,6 +117,7 @@ object NetworkEngine {
             if(cache.size>256) cache.entries.removeIf { System.currentTimeMillis()-it.value.storedAt>120_000L }
             cache[address]=CacheEntry(bytes,type,finalUrl,System.currentTimeMillis())
         }
+        if(connection is HttpURLConnection) connection.disconnect()
         return Triple(bytes,type,finalUrl)
     }
 }
