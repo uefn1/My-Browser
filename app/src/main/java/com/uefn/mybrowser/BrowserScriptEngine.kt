@@ -77,12 +77,20 @@ object BrowserScriptEngine {
 
     // Baseline bytecode tier for hot numeric and numeric-comparison expressions.
     // Unsupported syntax and non-numeric operands fall back to the interpreter.
+    private data class NumericIrInstruction(
+        val opcode: Int,
+        val operand: Double = 0.0,
+        val name: String = ""
+    )
     private data class NumericInstruction(
         val opcode: Int,
         val operand: Double = 0.0,
         val name: String = "",
         var cachedEnvironment: Environment? = null
     )
+    private fun lowerNumericIr(ir: List<NumericIrInstruction>): MutableList<NumericInstruction> =
+        ir.mapTo(mutableListOf()) { NumericInstruction(it.opcode, it.operand, it.name) }
+
     private data class NumericProgram(val instructions: List<NumericInstruction>, val returnsBoolean: Boolean)
     private data class HotNumericEntry(var hits: Int = 0, var attempted: Boolean = false, var program: NumericProgram? = null)
     private val hotNumericExpressions = object : LinkedHashMap<String, HotNumericEntry>(32, 0.75f, true) {}
@@ -95,7 +103,7 @@ object BrowserScriptEngine {
     private fun compileNumericExpression(source: String): NumericProgram? {
         val tokens = Lexer(source).scan().dropLast(1)
         if (tokens.isEmpty()) return null
-        val output = mutableListOf<NumericInstruction>()
+        val ir = mutableListOf<NumericIrInstruction>()
         val operators = mutableListOf<String>()
         val precedence = mapOf(
             // Exponentiation binds more tightly than a leading unary sign in JavaScript:
@@ -114,10 +122,10 @@ object BrowserScriptEngine {
                 if (!expectOperand) return null
                 if (token.kind == 1) {
                     val value = token.text.toDoubleOrNull() ?: return null
-                    output += NumericInstruction(0, value)
+                    ir += NumericIrInstruction(0, value)
                 } else {
                     if (token.text in setOf("true", "false", "null", "undefined", "NaN", "Infinity", "this")) return null
-                    output += NumericInstruction(9, name = token.text)
+                    ir += NumericIrInstruction(9, name = token.text)
                 }
                 expectOperand = false
                 continue
@@ -128,7 +136,7 @@ object BrowserScriptEngine {
                 operators += op
             } else if (op == ")") {
                 if (expectOperand) return null
-                while (operators.isNotEmpty() && operators.last() != "(") emitNumericOperator(operators.removeAt(operators.lastIndex), output)
+                while (operators.isNotEmpty() && operators.last() != "(") emitNumericOperator(operators.removeAt(operators.lastIndex), ir)
                 if (operators.isEmpty()) return null
                 operators.removeAt(operators.lastIndex)
                 expectOperand = false
@@ -161,7 +169,9 @@ object BrowserScriptEngine {
             if (op == "(") return null
             emitNumericOperator(op, output)
         }
-        val returnsBoolean = output.lastOrNull()?.opcode in 10..18
+        val returnsBoolean = ir.lastOrNull()?.opcode in 10..18
+        // Lower the parser's typed postfix IR into executable VM instructions.
+        val output = lowerNumericIr(ir)
         optimizeNumericInstructions(output)
         var stackDepth = 0
         for (instruction in output) {
@@ -244,7 +254,7 @@ object BrowserScriptEngine {
         } while (changed)
     }
 
-    private fun emitNumericOperator(operator: String, output: MutableList<NumericInstruction>) {
+    private fun emitNumericOperator(operator: String, output: MutableList<NumericIrInstruction>) {
         val opcode = when (operator) {
             "u-" -> 1
             "u+" -> 8
@@ -267,7 +277,7 @@ object BrowserScriptEngine {
             "||" -> 20
             else -> return
         }
-        output += NumericInstruction(opcode)
+        output += NumericIrInstruction(opcode)
     }
 
     private fun executeNumericProgram(program: NumericProgram, environment: Environment): Any? {
