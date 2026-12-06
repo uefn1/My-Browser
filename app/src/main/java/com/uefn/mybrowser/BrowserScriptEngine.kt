@@ -147,13 +147,23 @@ object BrowserScriptEngine {
         output += NumericInstruction(if (operator == "u+") 8 else opcode)
     }
 
-    private fun executeNumericProgram(program: NumericProgram, environment: Environment): Double {
+    private fun executeNumericProgram(program: NumericProgram, environment: Environment): Double? {
         val stack = DoubleArray(program.instructions.size.coerceAtLeast(1))
         var size = 0
         for (instruction in program.instructions) {
             when (instruction.opcode) {
                 0 -> stack[size++] = instruction.operand
-                9 -> stack[size++] = number(environment.get(instruction.name))
+                9 -> {
+                    // Keep this tier strictly numeric. JavaScript coercion and
+                    // string concatenation remain the interpreter's responsibility.
+                    val value = try {
+                        environment.get(instruction.name)
+                    } catch (_: IllegalStateException) {
+                        return null
+                    }
+                    if (value !is Number) return null
+                    stack[size++] = value.toDouble()
+                }
                 8 -> Unit
                 1 -> stack[size - 1] = -stack[size - 1]
                 else -> {
