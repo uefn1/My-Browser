@@ -55,6 +55,15 @@ object BrowserScriptEngine {
         val whenTrue: NumericProgram,
         val whenFalse: NumericProgram
     )
+    private data class LoopProgram(
+        val condition: NumericProgram,
+        val variable: String,
+        val update: NumericProgram?,
+        val increment: Boolean
+    )
+    private data class HotLoopEntry(var hits: Int = 0, var attempted: Boolean = false, var program: LoopProgram? = null)
+    private val hotLoops = object : LinkedHashMap<String, HotLoopEntry>(16, 0.75f, true) {}
+    private const val MAX_HOT_LOOPS = 128
     private class FunctionValue(val parameters: List<String>, val body: String, val closure: Environment) {
         // A small polymorphic inline cache: each argument-type signature owns
         // independent feedback and bytecode, preventing one signature poisoning another.
@@ -379,6 +388,44 @@ object BrowserScriptEngine {
             // Do not retain page objects or strings in the reusable thread-local stack.
             for (index in 0 until size) stack[index] = null
         }
+    }
+
+    // Tier up only side-effect-free while loops with a single local increment/update.
+    // All other loop bodies retain the full interpreter path.
+    private fun runHotNumericLoop(conditionSource: String, bodySource: String, environment: Environment): Boolean? {
+        val body = bodySource.trim().removeSuffix(";").trim()
+        val incrementMatch = Regex("""^([A-Za-z_$][\\w$]*)\\+\\+$""").matchEntire(body)
+        val addMatch = Regex("""^([A-Za-z_$][\\w$]*)\\s*\\+=\\s*(.+)$""").matchEntire(body)
+        val variable = incrementMatch?.groupValues?.get(1) ?: addMatch?.groupValues?.get(1) ?: return null
+        if (environment.findOwner(variable) == null) return null
+        val key = conditionSource.trim() + "\\u0000" + body
+        val entry = hotLoops.getOrPut(key) { HotLoopEntry() }
+        entry.hits++
+        if (!entry.attempted && entry.hits >= 2) {
+            entry.attempted = true
+            val condition = compileNumericExpression(conditionSource)
+            val update = if (incrementMatch != null) null
+                else compileNumericExpression(addMatch!!.groupValues[2])
+            if (condition != null && (incrementMatch != null || update != null)) {
+                entry.program = LoopProgram(condition, variable, update, incrementMatch != null)
+            }
+        }
+        while (hotLoops.size > MAX_HOT_LOOPS) {
+            val iterator = hotLoops.entries.iterator()
+            if (!iterator.hasNext()) break
+            iterator.next()
+            iterator.remove()
+        }
+        val program = entry.program ?: return null
+        var guard = 0
+        while (truthy(executeNumericProgram(program.condition, environment))) {
+            check(++guard <= 10_000) { "Loop limit exceeded" }
+            val current = environment.get(program.variable)
+            val next = if (program.increment) number(current) + 1.0
+                else binary(current, "+", executeNumericProgram(program.update!!, environment))
+            environment.set(program.variable, next)
+        }
+        return true
     }
 
     private fun runHotNumericExpression(source: String, environment: Environment): Any? {
@@ -1417,12 +1464,15 @@ object BrowserScriptEngine {
                     val condition = parenthesizedSource()
                     val body = statementSource()
                     if (evaluating) {
-                        var guard = 0
-                        while (truthy(evaluateExpression(condition, environment))) {
-                            check(++guard <= 10_000) { "Loop limit exceeded" }
-                            try { runProgram(body, environment) }
-                            catch (_: ContinueSignal) { }
-                            catch (_: BreakSignal) { break }
+                        val compiled = runHotNumericLoop(condition, body, environment)
+                        if (compiled == null) {
+                            var guard = 0
+                            while (truthy(evaluateExpression(condition, environment))) {
+                                check(++guard <= 10_000) { "Loop limit exceeded" }
+                                try { runProgram(body, environment) }
+                                catch (_: ContinueSignal) { }
+                                catch (_: BreakSignal) { break }
+                            }
                         }
                     }
                 }
