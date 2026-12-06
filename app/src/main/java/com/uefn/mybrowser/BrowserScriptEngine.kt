@@ -57,23 +57,29 @@ object BrowserScriptEngine {
     private const val MAX_COMPILED_SOURCE_CHARS = 4 * 1024 * 1024
     private const val MAX_CACHEABLE_SCRIPT_CHARS = 256 * 1024
 
-    // A small baseline bytecode tier for repeatedly evaluated numeric expressions.
-    // Unsupported JavaScript syntax always falls back to the existing interpreter.
+    // Baseline bytecode tier for hot numeric and numeric-comparison expressions.
+    // Unsupported syntax and non-numeric operands fall back to the interpreter.
     private data class NumericInstruction(val opcode: Int, val operand: Double = 0.0, val name: String = "")
-    private data class NumericProgram(val instructions: List<NumericInstruction>)
+    private data class NumericProgram(val instructions: List<NumericInstruction>, val returnsBoolean: Boolean)
     private data class HotNumericEntry(var hits: Int = 0, var attempted: Boolean = false, var program: NumericProgram? = null)
     private val hotNumericExpressions = object : LinkedHashMap<String, HotNumericEntry>(32, 0.75f, true) {}
     private const val NUMERIC_HOT_THRESHOLD = 3
     private const val MAX_HOT_NUMERIC_EXPRESSIONS = 256
 
-    // Opcodes: 0=constant, 1=negate, 2=add, 3=subtract, 4=multiply,
-    // 5=divide, 6=remainder, 7=power, 8=unary plus, 9=load numeric variable.
+    // 0=constant, 1=negate, 2..7=arithmetic, 8=unary plus, 9=load number,
+    // 10..17=numeric comparisons (==, ===, !=, !==, >, <, >=, <=).
     private fun compileNumericExpression(source: String): NumericProgram? {
         val tokens = Lexer(source).scan().dropLast(1)
         if (tokens.isEmpty()) return null
         val output = mutableListOf<NumericInstruction>()
         val operators = mutableListOf<String>()
-        val precedence = mapOf("u+" to 4, "u-" to 4, "**" to 3, "*" to 2, "/" to 2, "%" to 2, "+" to 1, "-" to 1)
+        val precedence = mapOf(
+            "u+" to 5, "u-" to 5, "**" to 4,
+            "*" to 3, "/" to 3, "%" to 3,
+            "+" to 2, "-" to 2,
+            ">" to 1, "<" to 1, ">=" to 1, "<=" to 1,
+            "==" to 0, "===" to 0, "!=" to 0, "!==" to 0
+        )
         var expectOperand = true
         for (token in tokens) {
             if (token.kind == 1 || token.kind == 0) {
@@ -125,42 +131,48 @@ object BrowserScriptEngine {
         for (instruction in output) {
             if (instruction.opcode == 0 || instruction.opcode == 9) stackDepth++
             else {
-                val needed = if (instruction.opcode == 1) 1 else 2
+                val needed = if (instruction.opcode == 1 || instruction.opcode == 8) 1 else 2
                 if (stackDepth < needed) return null
                 stackDepth += 1 - needed
             }
         }
-        return if (stackDepth == 1) NumericProgram(output) else null
+        if (stackDepth != 1) return null
+        val lastOpcode = output.last().opcode
+        return NumericProgram(output, lastOpcode in 10..17)
     }
 
     private fun emitNumericOperator(operator: String, output: MutableList<NumericInstruction>) {
         val opcode = when (operator) {
-            "u+", "u-" -> 1
+            "u-" -> 1
+            "u+" -> 8
             "+" -> 2
             "-" -> 3
             "*" -> 4
             "/" -> 5
             "%" -> 6
             "**" -> 7
+            "==" -> 10
+            "===" -> 11
+            "!=" -> 12
+            "!==" -> 13
+            ">" -> 14
+            "<" -> 15
+            ">=" -> 16
+            "<=" -> 17
             else -> return
         }
-        output += NumericInstruction(if (operator == "u+") 8 else opcode)
+        output += NumericInstruction(opcode)
     }
 
-    private fun executeNumericProgram(program: NumericProgram, environment: Environment): Double? {
+    private fun executeNumericProgram(program: NumericProgram, environment: Environment): Any? {
         val stack = DoubleArray(program.instructions.size.coerceAtLeast(1))
         var size = 0
         for (instruction in program.instructions) {
             when (instruction.opcode) {
                 0 -> stack[size++] = instruction.operand
                 9 -> {
-                    // Keep this tier strictly numeric. JavaScript coercion and
-                    // string concatenation remain the interpreter's responsibility.
-                    val value = try {
-                        environment.get(instruction.name)
-                    } catch (_: IllegalStateException) {
-                        return null
-                    }
+                    // Only actual numeric values are specialized; coercion stays in the interpreter.
+                    val value = try { environment.get(instruction.name) } catch (_: IllegalStateException) { return null }
                     if (value !is Number) return null
                     stack[size++] = value.toDouble()
                 }
@@ -176,15 +188,21 @@ object BrowserScriptEngine {
                         5 -> left / right
                         6 -> left % right
                         7 -> left.pow(right)
+                        10, 11 -> if (left == right) 1.0 else 0.0
+                        12, 13 -> if (left != right) 1.0 else 0.0
+                        14 -> if (left > right) 1.0 else 0.0
+                        15 -> if (left < right) 1.0 else 0.0
+                        16 -> if (left >= right) 1.0 else 0.0
+                        17 -> if (left <= right) 1.0 else 0.0
                         else -> Double.NaN
                     }
                 }
             }
         }
-        return stack[0]
+        return if (program.returnsBoolean) stack[0] != 0.0 else stack[0]
     }
 
-    private fun runHotNumericExpression(source: String, environment: Environment): Double? {
+    private fun runHotNumericExpression(source: String, environment: Environment): Any? {
         val entry = hotNumericExpressions.getOrPut(source) { HotNumericEntry() }
         entry.hits++
         if (!entry.attempted && entry.hits >= NUMERIC_HOT_THRESHOLD) {
