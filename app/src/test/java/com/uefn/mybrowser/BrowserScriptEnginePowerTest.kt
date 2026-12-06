@@ -209,6 +209,22 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun repeatedSimpleDoWhileLoopTiersUpWithCompiledUpdate() {
+        assertEquals(
+            "5.0",
+            executeIntoBody("var i = 0; do { i++; } while (i < 5); i = 0; do { i++; } while (i < 5); document.body.textContent = i;")
+        )
+    }
+
+    @Test
+    fun repeatedDoWhileLoopSupportsCompiledCompoundUpdate() {
+        assertEquals(
+            "6.0",
+            executeIntoBody("var total = 0; do { total += 2; } while (total < 6); total = 0; do { total += 2; } while (total < 6); document.body.textContent = total;")
+        )
+    }
+
+    @Test
     fun repeatedSimpleForLoopTiersUpWithCompiledConditionAndUpdate() {
         assertEquals(
             "6.0",
