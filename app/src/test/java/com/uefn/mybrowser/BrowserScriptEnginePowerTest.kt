@@ -90,6 +90,16 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotNumericFunctionUsesGuardedExpressionTier() {
+        assertEquals("16.0", executeIntoBody("function square(x) { return x * x; } var i = 0; var result = 0; while (i < 5) { result = square(i); i++; } document.body.textContent = result;"))
+    }
+
+    @Test
+    fun numericFunctionFallsBackWhenArgumentTypeChanges() {
+        assertEquals("6.0", executeIntoBody("function twice(x) { return x * 2; } twice(2); twice(3); document.body.textContent = twice('3');"))
+    }
+
+    @Test
     fun hotNumericLoopConditionRunsWithChangingNumericVariable() {
         assertEquals("5.0", executeIntoBody("var x = 0; while (x < 2 + 3) { x++; } document.body.textContent = x;"))
     }
