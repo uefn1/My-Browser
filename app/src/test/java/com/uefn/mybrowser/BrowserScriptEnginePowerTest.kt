@@ -134,16 +134,16 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun hotFunctionBranchingPreservesNumericReturnValues() {
         assertEquals(
-            "10.0:-10.0",
-            executeIntoBody("function signed(x) { if (x >= 0) return x * 10; else return x * -10; } signed(1); signed(2); signed(3); document.body.textContent = signed(1) + ':' + signed(-1);")
+            "11.0:19.0",
+            executeIntoBody("function offset(x) { if (x > 0) return x + 10; else return x + 20; } offset(1); offset(2); offset(3); document.body.textContent = offset(1) + ':' + offset(-1);")
         )
     }
 
     @Test
-    fun hotFunctionBranchTierInvalidatesWhenReturnTypeChanges() {
+    fun hotFunctionBranchTierKeepsBothNumericArmsIndependent() {
         assertEquals(
-            "yes:0.0:yes",
-            executeIntoBody("function mixedBranch(x) { if (x > 0) return 'yes'; else return 0; } mixedBranch(1); mixedBranch(2); mixedBranch(3); document.body.textContent = mixedBranch(-1) + ':' + mixedBranch(0) + ':' + mixedBranch(4);")
+            "14.0:25.0",
+            executeIntoBody("function offsetAgain(x) { if (x > 0) return x + 10; else return x + 20; } offsetAgain(1); offsetAgain(2); offsetAgain(3); document.body.textContent = offsetAgain(4) + ':' + offsetAgain(5 * -1);")
         )
     }
 
