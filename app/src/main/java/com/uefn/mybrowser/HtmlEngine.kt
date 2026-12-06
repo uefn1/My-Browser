@@ -1,0 +1,84 @@
+package com.uefn.mybrowser
+
+object HtmlEngine {
+    fun parse(url: String, html: String, externalText: (String) -> String? = { null }): EnginePage {
+        val root = parseTree(html)
+        val title = root.descendants().firstOrNull { it.tagName=="title" }?.getTextContent()?.trim().orEmpty().ifBlank { url }
+        val css = StringBuilder()
+        root.descendants().filter { it.tagName=="style" }.forEach { css.append(it.getTextContent()).append('\n') }
+        root.descendants().filter { it.tagName=="link" && it.getAttribute("rel").orEmpty().contains("stylesheet",true) }.take(16).forEach {
+            val href=it.getAttribute("href") ?: return@forEach
+            try { externalText(URLResolver.resolve(url,href))?.let { text -> css.append(text).append('\n') } } catch(_:Exception) {}
+        }
+        val document=BrowserDocument(root,title)
+        root.descendants().filter { it.tagName=="script" }.take(24).toList().forEach { script ->
+            val code=script.getAttribute("src")?.let { src -> try { externalText(URLResolver.resolve(url,src)) } catch(_:Exception){ null } } ?: script.getTextContent()
+            if (!code.isNullOrBlank() && code.length<=500_000) try { BrowserScriptEngine.execute(code,document) } catch(_:Exception) {}
+        }
+        return EnginePage(url, document.title.ifBlank { title }, document, CssEngine.parse(css.toString()))
+    }
+
+    fun parseFragment(html:String):List<DomElement> = parseTree(html).children
+
+    private fun parseTree(src:String):DomElement {
+        val root=DomElement("#document"); val stack=ArrayDeque<DomElement>(); stack.addLast(root); var i=0
+        while(i<src.length) {
+            if(src.startsWith("<!--",i)) { val e=src.indexOf("-->",i+4); i=if(e<0) src.length else e+3; continue }
+            if(src[i]!='<') {
+                val n=src.indexOf('<',i).let { if(it<0) src.length else it }
+                stack.last().children += DomElement("#text",ownText=decode(src.substring(i,n))); i=n; continue
+            }
+            val end=findTagEnd(src,i+1)
+            if(end<0) { stack.last().children += DomElement("#text",ownText="<"); i++; continue }
+            val token=src.substring(i+1,end).trim(); i=end+1
+            if(token.isEmpty() || token.startsWith("!") || token.startsWith("?")) continue
+            val closing=token.startsWith("/")
+            val body=if(closing) token.substring(1).trim() else token
+            val tag=Regex("^([A-Za-z0-9:-]+)").find(body)?.groupValues?.get(1)?.lowercase() ?: continue
+            if(closing) { val index=stack.indexOfLast { it.tagName==tag }; if(index>0) while(stack.size>index) stack.removeLast(); continue }
+            val node=DomElement(tag,parseAttributes(body.substring(tag.length))); stack.last().children += node
+            if(tag in DomElement.VOID_TAGS) continue
+            if(tag=="script" || tag=="style") {
+                val close=Regex("(?is)</"+tag+"\\s*>").find(src,i)
+                if(close!=null) { node.children += DomElement("#text",ownText=src.substring(i,close.range.first)); i=close.range.last+1 }
+                continue
+            }
+            if(tag=="p" && stack.last().tagName=="p") stack.removeLast()
+            stack.addLast(node)
+        }
+        return root
+    }
+
+    private fun findTagEnd(s:String,start:Int):Int {
+        var q='\u0000'
+        for(i in start until s.length) { val c=s[i]; if(q!='\u0000') { if(c==q) q='\u0000' } else if(c=='"' || c=='\'') q=c else if(c=='>') return i }
+        return -1
+    }
+
+    private fun parseAttributes(s:String):MutableMap<String,String> {
+        val out=linkedMapOf<String,String>()
+        val regex=Regex("""([A-Za-z_:][-A-Za-z0-9_:.]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?""")
+        regex.findAll(s).forEach { m ->
+            val key=m.groupValues[1].lowercase()
+            val value=m.groupValues.drop(2).firstOrNull { it.isNotEmpty() } ?: ""
+            out[key]=decode(value)
+        }
+        return out
+    }
+
+    private fun decode(s:String):String {
+        val named=mapOf("amp" to "&","lt" to "<","gt" to ">","quot" to "\"","apos" to "'","nbsp" to " ","copy" to "©","reg" to "®","mdash" to "—","ndash" to "–","hellip" to "…")
+        return Regex("&(#x[0-9a-fA-F]+|#\\d+|[A-Za-z]+);?").replace(s) { m ->
+            val k=m.groupValues[1]
+            when {
+                k.startsWith("#x",true)->k.drop(2).toIntOrNull(16)?.let { String(Character.toChars(it)) } ?: m.value
+                k.startsWith("#")->k.drop(1).toIntOrNull()?.let { String(Character.toChars(it)) } ?: m.value
+                else->named[k] ?: m.value
+            }
+        }
+    }
+}
+
+object URLResolver {
+    fun resolve(base:String,relative:String):String = java.net.URL(java.net.URL(base),relative).toString()
+}
