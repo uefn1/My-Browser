@@ -33,6 +33,7 @@ object BrowserScriptEngine {
         else->Undef
     }
     @Suppress("UNCHECKED_CAST") private fun put(o:Any?,k:String,v:Any?){when(o){
+        is Doc->if(k=="title")o.value.title=v
         is DomElement->when(k){"textContent"->o.setTextContent(str(v));"innerHTML"->o.setInnerHTML(str(v));"id","className"->o.setAttribute(if(k=="className")"class" else k,str(v));else->o.setAttribute(k,str(v))}
         is MutableMap<*,*>->(o as MutableMap<String,Any?>)[k]=v
     }}
@@ -65,7 +66,7 @@ object BrowserScriptEngine {
         }
         private fun blockSource():String{if(!eat("{")){statement();return ""};val b=StringBuilder();var d=1;while(d>0&&ts[i].k!=4){val x=take();if(x.s=="{")d++;if(x.s=="}")d--;if(d>0)b.append(if(x.k==2)"'${x.s}'" else x.s).append(' ')};return b.toString()}
         private fun functionBody():Pair<List<String>,String>{need("(");val ps=mutableListOf<String>();if(!at(")")){do{ps+=ident()}while(eat(","))};need(")");return ps to blockSource()}
-        private fun resolve(v:Any?):Any?=if(v is Ref)env.get(v.name)else v
+        private fun resolve(v:Any?):Any?=when(v){is Ref->env.get(v.name);is PropRef->prop(v.obj,v.key);else->v}
         private fun expr():Any?=assign()
         private fun assign():Any?{val left=logicOr();if(eat("=","+=","-=","*=","/=")){val op=ts[i-1].s;val v=resolve(assign());when(left){is Ref->env.set(left.name,if(op=="=")v else bin(env.get(left.name),op.dropLast(1),v));is PropRef->put(left.obj,left.key,if(op=="=")v else bin(prop(left.obj,left.key),op.dropLast(1),v))};return v};return left}
         private data class Ref(val name:String);private data class PropRef(val obj:Any?,val key:String)
@@ -79,8 +80,8 @@ object BrowserScriptEngine {
         private fun postfix():Any?{
             var a=primary()
             while(true)when{
-                eat(".")-> {val k=ident();a=prop(resolve(a),k)}
-                eat("[")-> {val k=str(resolve(expr()));need("]");a=prop(resolve(a),k)}
+                eat(".")-> {val k=ident();a=PropRef(resolve(a),k)}
+                eat("[")-> {val k=str(resolve(expr()));need("]");a=PropRef(resolve(a),k)}
                 eat("(")-> {val args=mutableListOf<Any?>();if(!at(")")){do{args+=resolve(expr())}while(eat(","))};need(")");a=call(resolve(a),args)}
                 else->return a
             }
