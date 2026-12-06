@@ -139,7 +139,7 @@ object BrowserScriptEngine {
         )
         var expectOperand = true
         for (token in tokens) {
-            if (token.kind == 1 || token.kind == 0) {
+            if (token.kind == 1 || token.kind == 0 || token.kind == 2) {
                 if (!expectOperand) return null
                 when {
                     token.kind == 1 -> {
