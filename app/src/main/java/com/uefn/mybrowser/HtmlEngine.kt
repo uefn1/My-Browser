@@ -8,13 +8,35 @@ object HtmlEngine {
             try { URLResolver.resolve(url, href) } catch (_: Exception) { url }
         } ?: url
         val css = StringBuilder()
-        root.descendants().filter { it.tagName=="style" }.forEach { css.append(it.getTextContent()).append('\n') }
-        root.descendants().filter { it.tagName=="link" && it.getAttribute("rel").orEmpty().contains("stylesheet",true) }.take(16).forEach {
+        fun appendStylesheet(source:String, sourceUrl:String, depth:Int=0) {
+            if(depth>3 || source.isBlank()) return
+            val imports=Regex("""(?i)@import\s+(?:url\(\s*['"]?([^'")]+)['"]?\s*\)|['"]([^'"]+)['"])[^;]*;""")
+            var cursor=0
+            imports.findAll(source).forEach { match ->
+                css.append(source.substring(cursor,match.range.first)).append('\n')
+                val imported=match.groupValues.drop(1).firstOrNull { it.isNotBlank() }.orEmpty()
+                try {
+                    val target=URLResolver.resolve(sourceUrl,imported)
+                    externalText(target)?.let { appendStylesheet(it,target,depth+1) }
+                } catch(_:Exception) {}
+                cursor=match.range.last+1
+            }
+            css.append(source.substring(cursor)).append('\n')
+        }
+        root.descendants().filter { it.tagName=="style" && !it.getAttribute("media").orEmpty().contains("print",true) }
+            .forEach { appendStylesheet(it.getTextContent(),baseUrl) }
+        root.descendants().filter {
+            it.tagName=="link" && it.getAttribute("rel").orEmpty().contains("stylesheet",true) &&
+                !it.getAttribute("media").orEmpty().contains("print",true)
+        }.take(32).forEach {
             val href=it.getAttribute("href") ?: return@forEach
-            try { externalText(URLResolver.resolve(baseUrl,href))?.let { text -> css.append(text).append('\n') } } catch(_:Exception) {}
+            try {
+                val target=URLResolver.resolve(baseUrl,href)
+                externalText(target)?.let { text -> appendStylesheet(text,target) }
+            } catch(_:Exception) {}
         }
         val document=BrowserDocument(root,title)
-        root.descendants().filter { it.tagName=="script" }.take(40).toList().forEach { script ->
+        root.descendants().filter { it.tagName=="script" }.take(80).toList().forEach { script ->
             val type=script.getAttribute("type").orEmpty().substringBefore(';').trim().lowercase()
             val executableTypes=setOf("", "text/javascript", "application/javascript", "application/x-javascript",
                 "text/ecmascript", "application/ecmascript")
@@ -23,7 +45,7 @@ object HtmlEngine {
             val code=if(!source.isNullOrBlank()) {
                 try { externalText(URLResolver.resolve(baseUrl,source)) } catch(_:Exception){ null }
             } else script.getTextContent()
-            if (!code.isNullOrBlank() && code.length<=1_000_000) {
+            if (!code.isNullOrBlank() && code.length<=2_000_000) {
                 try { BrowserScriptEngine.execute(code,document) } catch(_:Exception) {}
             }
         }
