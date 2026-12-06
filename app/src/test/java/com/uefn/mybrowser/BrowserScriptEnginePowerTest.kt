@@ -140,6 +140,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotFunctionBranchTierInvalidatesWhenReturnTypeChanges() {
+        assertEquals(
+            "yes:0.0:yes",
+            executeIntoBody("function mixedBranch(x) { if (x > 0) return 'yes'; else return 0; } mixedBranch(1); mixedBranch(2); mixedBranch(3); document.body.textContent = mixedBranch(-1) + ':' + mixedBranch(0) + ':' + mixedBranch(4);")
+        )
+    }
+
+    @Test
     fun hotFunctionPreservesExplicitNullArguments() {
         assertEquals(
             "true",
