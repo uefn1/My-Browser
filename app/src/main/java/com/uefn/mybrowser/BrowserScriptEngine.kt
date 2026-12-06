@@ -793,6 +793,36 @@ object BrowserScriptEngine {
         }
 
         private fun executeFor(header: String, body: String) {
+            val operator = findForEachOperator(header)
+            if (operator != null) {
+                val left = header.substring(0, operator.first).trim()
+                val right = header.substring(operator.first + operator.second.length).trim()
+                val declaration = left.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                val declared = declaration.size > 1 && declaration.first() in setOf("let", "const", "var")
+                val variable = declaration.lastOrNull() ?: return
+                val iterable = evaluateExpression(right, environment)
+                val values: List<Any?> = when {
+                    operator.second == "in" -> when (iterable) {
+                        is Map<*, *> -> iterable.keys.toList()
+                        is List<*> -> iterable.indices.map { it.toString() }
+                        is String -> iterable.indices.map { it.toString() }
+                        else -> emptyList()
+                    }
+                    iterable is List<*> -> iterable.toList()
+                    iterable is String -> iterable.map { it.toString() }
+                    is Map<*, *> -> iterable.entries.map { linkedMapOf("0" to it.key, "1" to it.value, "length" to 2) }
+                    else -> emptyList()
+                }
+                var guard = 0
+                for (value in values) {
+                    check(++guard <= 10_000) { "Loop limit exceeded" }
+                    if (declared) environment.values[variable] = value else environment.set(variable, value)
+                    try { runProgram(body, environment) }
+                    catch (_: ContinueSignal) { continue }
+                    catch (_: BreakSignal) { break }
+                }
+                return
+            }
             val parts = splitForHeader(header)
             if (parts.size != 3) return
             runProgram(parts[0] + ";", environment)
@@ -804,6 +834,29 @@ object BrowserScriptEngine {
                 catch (_: BreakSignal) { break }
                 if (parts[2].isNotBlank()) evaluateExpression(parts[2], environment)
             }
+        }
+
+        private fun findForEachOperator(header: String): Pair<Int, String>? {
+            var quote = '\u0000'
+            var escaped = false
+            var depth = 0
+            var index = 0
+            while (index < header.length) {
+                val c = header[index]
+                if (quote != '\u0000') {
+                    if (escaped) escaped = false
+                    else if (c == '\\\\') escaped = true
+                    else if (c == quote) quote = '\u0000'
+                } else when {
+                    c == '"' || c == '\\'' -> quote = c
+                    c == '(' || c == '[' || c == '{' -> depth++
+                    c == ')' || c == ']' || c == '}' -> depth--
+                    depth == 0 && header.startsWith(" of ", index) -> return index to "of"
+                    depth == 0 && header.startsWith(" in ", index) -> return index to "in"
+                }
+                index++
+            }
+            return null
         }
 
         private fun splitForHeader(header: String): List<String> {
@@ -1114,7 +1167,61 @@ object BrowserScriptEngine {
             else -> throw IllegalStateException("TypeError: value is not callable")
         }
 
+        private fun isArrowParameterList(start: Int): Boolean {
+            if (tokens.getOrNull(start)?.text != "(") return false
+            var depth = 0
+            var cursor = start
+            while (cursor < tokens.size) {
+                when (tokens[cursor].text) {
+                    "(" -> depth++
+                    ")" -> {
+                        depth--
+                        if (depth == 0) return tokens.getOrNull(cursor + 1)?.text == "=>"
+                    }
+                }
+                cursor++
+            }
+            return false
+        }
+
+        private fun captureArrowBody(): String {
+            if (eat("{")) return captureBlockBody()
+            val start = index
+            var parentheses = 0
+            var brackets = 0
+            var braces = 0
+            while (current().kind != 4) {
+                val text = current().text
+                if (parentheses == 0 && brackets == 0 && braces == 0 &&
+                    text in setOf(",", ";", ")", "]", "}")) break
+                when (text) {
+                    "(" -> parentheses++
+                    ")" -> parentheses--
+                    "[" -> brackets++
+                    "]" -> brackets--
+                    "{" -> braces++
+                    "}" -> braces--
+                }
+                index++
+            }
+            check(index > start) { "SyntaxError: empty arrow function body" }
+            return "return " + render(tokens.subList(start, index)) + ";"
+        }
+
         private fun primary(): Any? {
+            if (at("(") && isArrowParameterList(index)) {
+                requireToken("(")
+                val parameters = mutableListOf<String>()
+                if (!at(")")) do { parameters += identifier() } while (eat(","))
+                requireToken(")")
+                requireToken("=>")
+                return FunctionValue(parameters, captureArrowBody(), environment)
+            }
+            if (current().kind == 0 && tokens.getOrNull(index + 1)?.text == "=>") {
+                val parameter = identifier()
+                requireToken("=>")
+                return FunctionValue(listOf(parameter), captureArrowBody(), environment)
+            }
             if (eat("(")) {
                 val value = expression()
                 requireToken(")")
