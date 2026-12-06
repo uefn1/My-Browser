@@ -29,3 +29,13 @@ The latest release is available from the repository's [Releases page](https://gi
 ## Performance
 
 No claim is made that this engine is faster than every browser. Speed must be established with repeatable benchmarks on the same device, page set, network and cache conditions. A small custom pipeline can reduce overhead on simple pages, but current feature coverage is much narrower than Chromium-based browsers.
+
+## Independent engine capabilities
+
+The browser uses its own lightweight HTML, CSS and JavaScript implementation. It is an evolving subset, not a full standards-compliant browser engine.
+
+- CSS: nested screen-oriented `@media` blocks, common combinators, attribute selectors, structural pseudo-classes, specificity, inline styles and `!important`.
+- JavaScript: variable declarations, functions, conditionals, loops, arithmetic and logical expressions, arrays, common string methods, `Math`, `JSON`, and basic DOM selectors, mutation, `classList` and `style` access.
+- DOM-ready and load listeners registered by synchronous scripts are dispatched after page scripts are processed.
+
+Modern syntax and browser APIs outside this subset are not guaranteed. Layout, form controls, event propagation, network APIs, modules and complex sites remain under active development.
