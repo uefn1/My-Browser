@@ -67,7 +67,7 @@ object BrowserScriptEngine {
     private const val MAX_HOT_NUMERIC_EXPRESSIONS = 256
 
     // 0=constant, 1=negate, 2..7=arithmetic, 8=unary plus, 9=load number,
-    // 10..17=numeric comparisons (==, ===, !=, !==, >, <, >=, <=).
+    // 10..17=numeric comparisons, 18=logical not, 19=logical and, 20=logical or.
     private fun compileNumericExpression(source: String): NumericProgram? {
         val tokens = Lexer(source).scan().dropLast(1)
         if (tokens.isEmpty()) return null
@@ -80,7 +80,10 @@ object BrowserScriptEngine {
             "*" to 3, "/" to 3, "%" to 3,
             "+" to 2, "-" to 2,
             ">" to 1, "<" to 1, ">=" to 1, "<=" to 1,
-            "==" to 0, "===" to 0, "!=" to 0, "!==" to 0
+            "&&" to 0,
+            "||" to -1,
+            "==" to 1, "===" to 1, "!=" to 1, "!==" to 1,
+            ">" to 2, "<" to 2, ">=" to 2, "<=" to 2
         )
         var expectOperand = true
         for (token in tokens) {
@@ -162,6 +165,8 @@ object BrowserScriptEngine {
             "<" -> 15
             ">=" -> 16
             "<=" -> 17
+            "&&" -> 19
+            "||" -> 20
             else -> return
         }
         output += NumericInstruction(opcode)
@@ -198,6 +203,10 @@ object BrowserScriptEngine {
                         15 -> if (left < right) 1.0 else 0.0
                         16 -> if (left >= right) 1.0 else 0.0
                         17 -> if (left <= right) 1.0 else 0.0
+                        // Numeric-only operands are side-effect-free in this VM tier.
+                        // Preserve JavaScript's operand-returning logical semantics.
+                        19 -> if (left != 0.0 && !left.isNaN()) right else left
+                        20 -> if (left != 0.0 && !left.isNaN()) left else right
                         else -> Double.NaN
                     }
                 }
