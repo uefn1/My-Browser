@@ -33,7 +33,7 @@ object BrowserScriptEngine {
         else->Undef
     }
     @Suppress("UNCHECKED_CAST") private fun put(o:Any?,k:String,v:Any?){when(o){
-        is Doc->if(k=="title")o.value.title=v
+        is Doc->if(k=="title")o.value.title=str(v)
         is DomElement->when(k){"textContent"->o.setTextContent(str(v));"innerHTML"->o.setInnerHTML(str(v));"id","className"->o.setAttribute(if(k=="className")"class" else k,str(v));else->o.setAttribute(k,str(v))}
         is MutableMap<*,*>->(o as MutableMap<String,Any?>)[k]=v
     }}
