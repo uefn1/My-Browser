@@ -44,29 +44,39 @@ object BrowserScriptEngine {
     private val listeners = WeakHashMap<DomElement, MutableMap<String, MutableList<Any?>>>()
 
     @Synchronized
-    fun execute(source: String, document: BrowserDocument) {
-        if (source.length > 1_000_000) return
-        val env = environments.getOrPut(document) { createEnvironment(document) }
-        Parser(Lexer(source).scan(), env).program()
+    fun execute(source: String, document: BrowserDocument, pageUrl: String = "") {
+        if (source.length > 2_000_000) return
+        try {
+            QuickJsBrowserRuntime.execute(source, document, pageUrl)
+        } catch (error: UnsatisfiedLinkError) {
+            // Keep the in-tree interpreter as a fallback if a device ABI lacks QuickJS.
+            val env = environments.getOrPut(document) { createEnvironment(document) }
+            Parser(Lexer(source).scan(), env).program()
+        }
     }
 
     @Synchronized
     fun dispatchEvent(document: BrowserDocument, target: DomElement, type: String): Boolean {
-        val event = EventValue(type, target)
-        val path = mutableListOf<DomElement>()
-        var current: DomElement? = target
-        while (current != null) { path += current; current = current.parentElement }
-        for (node in path) {
-            event.currentTarget = node
-            listeners[node]?.get(type)?.toList()?.forEach { invokeCallback(it, listOf(event), node) }
-            if (event.propagationStopped) break
+        return try {
+            QuickJsBrowserRuntime.dispatchEvent(document, target, type)
+            true
+        } catch (error: UnsatisfiedLinkError) {
+            val event = EventValue(type, target)
+            val path = mutableListOf<DomElement>()
+            var current: DomElement? = target
+            while (current != null) { path += current; current = current.parentElement }
+            for (node in path) {
+                event.currentTarget = node
+                listeners[node]?.get(type)?.toList()?.forEach { invokeCallback(it, listOf(event), node) }
+                if (event.propagationStopped) break
+            }
+            val inline = target.getAttribute("on" + type)
+            if (!inline.isNullOrBlank()) {
+                val env = environments.getOrPut(document) { createEnvironment(document) }
+                Parser(Lexer(inline).scan(), env).program()
+            }
+            !event.defaultPrevented
         }
-        val inline = target.getAttribute("on" + type)
-        if (!inline.isNullOrBlank()) {
-            val env = environments.getOrPut(document) { createEnvironment(document) }
-            Parser(Lexer(inline).scan(), env).program()
-        }
-        return !event.defaultPrevented
     }
 
     private fun createEnvironment(document: BrowserDocument): Environment {
