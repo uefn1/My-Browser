@@ -11,7 +11,7 @@ object BrowserScriptEngine {
         override fun makeContext():Context=super.makeContext().apply {
             optimizationLevel=-1
             instructionObserverThreshold=10_000
-            setClassShutter(ClassShutter { false })
+            setClassShutter(ClassShutter { className -> className.startsWith("com.uefn.mybrowser.") })
         }
         override fun observeInstructionCount(cx:Context,instructionCount:Int) {
             val total=(instructions.get() ?: 0)+instructionCount
