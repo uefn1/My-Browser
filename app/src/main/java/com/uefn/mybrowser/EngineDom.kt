@@ -85,15 +85,48 @@ data class CssStyle(var color: Int? = null, var backgroundColor: Int? = null, va
 object CssEngine {
     fun parse(css: String): List<CssRule> {
         val out = mutableListOf<CssRule>()
-        Regex("(?s)([^{}]+)\\{([^{}]*)}").findAll(css).forEachIndexed { index, m ->
-            val selectors = m.groupValues[1].trim()
-            if (selectors.startsWith("@")) return@forEachIndexed
-            val declarations = m.groupValues[2].split(';').mapNotNull {
-                val p = it.indexOf(':'); if (p <= 0) null else it.substring(0,p).trim().lowercase() to it.substring(p+1).trim()
-            }.toMap()
-            selectors.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach {
-                out += CssRule(it, declarations, it.count { c -> c == '#' } * 100 + it.count { c -> c == '.' } * 10 + 1, index)
+        var index = 0
+        var order = 0
+        while (index < css.length) {
+            while (index < css.length && (css[index].isWhitespace() || css[index] == ';')) index++
+            if (index >= css.length) break
+
+            // Skip comments without compiling a regular expression.
+            if (css.startsWith("/*", index)) {
+                val commentEnd = css.indexOf("*/", index + 2)
+                index = if (commentEnd < 0) css.length else commentEnd + 2
+                continue
             }
+
+            val open = css.indexOf('{', index)
+            if (open < 0) break
+            val close = css.indexOf('}', open + 1)
+            if (close < 0) break
+
+            val selectorText = css.substring(index, open).trim()
+            val declarationText = css.substring(open + 1, close)
+            index = close + 1
+
+            // Nested at-rules (for example @media) are intentionally skipped
+            // until the CSS parser supports their block semantics.
+            if (selectorText.isBlank() || selectorText.startsWith("@")) continue
+
+            val declarations = linkedMapOf<String, String>()
+            declarationText.split(';').forEach { declaration ->
+                val colon = declaration.indexOf(':')
+                if (colon > 0) {
+                    val name = declaration.substring(0, colon).trim().lowercase()
+                    val value = declaration.substring(colon + 1).trim()
+                    if (name.isNotEmpty() && value.isNotEmpty()) declarations[name] = value
+                }
+            }
+
+            selectorText.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { selector ->
+                val specificity = selector.count { it == '#' } * 100 +
+                    selector.count { it == '.' } * 10 + 1
+                out += CssRule(selector, declarations, specificity, order)
+            }
+            order++
         }
         return out
     }
