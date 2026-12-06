@@ -71,7 +71,7 @@ class MainActivity : Activity() {
             clipToPadding=false
         }
         pageView=EngineView(this)
-        scroll.addView(pageView,ScrollView.LayoutParams(-1,-2))
+        scroll.addView(pageView)
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         setContentView(root)
         navigate("https://example.com",false)
