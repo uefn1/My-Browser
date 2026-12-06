@@ -35,7 +35,9 @@ No claim is made that this engine is faster than every browser. Speed must be es
 The browser uses its own lightweight HTML, CSS and JavaScript implementation. It is an evolving subset, not a full standards-compliant browser engine.
 
 - CSS: nested screen-oriented `@media` blocks, common combinators, attribute selectors, structural pseudo-classes, specificity, inherited custom properties with `var()`, inline styles and `!important`.
-- JavaScript: variable declarations, functions and arrow callbacks, conditionals, classic and iterable loops, arithmetic and logical expressions, arrays, common string methods, `Math`, `JSON`, and basic DOM selectors, mutation, `classList` and `style` access.
+- JavaScript: variable declarations, functions and arrow callbacks, conditionals, classic and iterable loops, arithmetic and logical expressions, array/object spread literals, `Array.from`, `Object.assign`, common array/string methods, `Math`, `JSON`, and basic DOM selectors, mutation, `classList` and `style` access.
+- HTML controls: native text inputs, textareas, checkboxes, radio buttons and buttons, plus basic GET form submission.
+- CSS: common text styles, widths, spacing, borders, opacity, inherited font settings and custom properties; this is not a complete layout engine.
 - DOM-ready and load listeners registered by synchronous scripts are dispatched after page scripts are processed.
 
-Modern syntax and browser APIs outside this subset are not guaranteed. Layout, form controls, event propagation, network APIs, modules and complex sites remain under active development.
+Modern syntax and browser APIs outside this subset are not guaranteed. ECMAScript modules, classes in all forms, promises, async/await, fetch/XHR, SVG, CSS Grid and full Flexbox are not implemented. The renderer still uses a simplified block/text/image flow, so complex pages such as Google may render incompletely despite successful network loading and compilation. Physical-device testing is required.
