@@ -727,7 +727,7 @@ object CssEngine {
             val c = source[index]
             if (quote != '\u0000') {
                 if (escaped) escaped = false
-                else if (c == '\\\\') escaped = true
+                else if (c == '\\') escaped = true
                 else if (c == quote) quote = '\u0000'
             } else when (c) {
                 '"', '\\'' -> quote = c
