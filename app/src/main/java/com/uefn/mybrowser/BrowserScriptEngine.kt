@@ -61,7 +61,7 @@ object BrowserScriptEngine {
     // Unsupported JavaScript syntax always falls back to the existing interpreter.
     private data class NumericInstruction(val opcode: Int, val operand: Double = 0.0)
     private data class NumericProgram(val instructions: List<NumericInstruction>)
-    private data class HotNumericEntry(var hits: Int = 0, var program: NumericProgram? = null)
+    private data class HotNumericEntry(var hits: Int = 0, var attempted: Boolean = false, var program: NumericProgram? = null)
     private val hotNumericExpressions = object : LinkedHashMap<String, HotNumericEntry>(32, 0.75f, true) {}
     private const val NUMERIC_HOT_THRESHOLD = 3
     private const val MAX_HOT_NUMERIC_EXPRESSIONS = 256
@@ -171,7 +171,8 @@ object BrowserScriptEngine {
     private fun runHotNumericExpression(source: String): Double? {
         val entry = hotNumericExpressions.getOrPut(source) { HotNumericEntry() }
         entry.hits++
-        if (entry.program == null && entry.hits >= NUMERIC_HOT_THRESHOLD) {
+        if (!entry.attempted && entry.hits >= NUMERIC_HOT_THRESHOLD) {
+            entry.attempted = true
             entry.program = compileNumericExpression(source)
         }
         while (hotNumericExpressions.size > MAX_HOT_NUMERIC_EXPRESSIONS) {
