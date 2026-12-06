@@ -34,8 +34,8 @@ No claim is made that this engine is faster than every browser. Speed must be es
 
 The browser uses its own lightweight HTML, CSS and JavaScript implementation. It is an evolving subset, not a full standards-compliant browser engine.
 
-- CSS: nested screen-oriented `@media` blocks, common combinators, attribute selectors, structural pseudo-classes, specificity, inline styles and `!important`.
-- JavaScript: variable declarations, functions, conditionals, loops, arithmetic and logical expressions, arrays, common string methods, `Math`, `JSON`, and basic DOM selectors, mutation, `classList` and `style` access.
+- CSS: nested screen-oriented `@media` blocks, common combinators, attribute selectors, structural pseudo-classes, specificity, inherited custom properties with `var()`, inline styles and `!important`.
+- JavaScript: variable declarations, functions and arrow callbacks, conditionals, classic and iterable loops, arithmetic and logical expressions, arrays, common string methods, `Math`, `JSON`, and basic DOM selectors, mutation, `classList` and `style` access.
 - DOM-ready and load listeners registered by synchronous scripts are dispatched after page scripts are processed.
 
 Modern syntax and browser APIs outside this subset are not guaranteed. Layout, form controls, event propagation, network APIs, modules and complex sites remain under active development.
