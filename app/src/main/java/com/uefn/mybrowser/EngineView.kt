@@ -50,7 +50,7 @@ class EngineView(context: Context) : View(context) {
         generation++
         sourceItems.clear()
         layoutItems= emptyList()
-        pageUrl=page.url
+        pageUrl=page.baseUrl
         navigate=onNavigate
         val bodyStyle=CssEngine.style(page.body,page.styles)
         setBackgroundColor(bodyStyle.backgroundColor ?: Color.WHITE)
@@ -63,7 +63,7 @@ class EngineView(context: Context) : View(context) {
         if(node.tagName in setOf("#text","head","title","script","style","meta","link","noscript")) return
         val style=CssEngine.style(node,page.styles,inherited)
         if(style.displayNone) return
-        if(node.tagName=="img") { addImage(node,style,page.url,requestGeneration,linkHref); return }
+        if(node.tagName=="img") { addImage(node,style,page.baseUrl,requestGeneration,linkHref); return }
         val href=if(node.tagName=="a") node.getAttribute("href") ?: linkHref else linkHref
         if(node.tagName in BLOCK_TAGS) {
             val parts=mutableListOf<TextPart>()
@@ -92,7 +92,7 @@ class EngineView(context: Context) : View(context) {
     }
 
     private fun collectInlineImages(node:DomElement,inherited:CssStyle,href:String?,page:EnginePage,requestGeneration:Int) {
-        if(node.tagName=="img") { addImage(node,CssEngine.style(node,page.styles,inherited),page.url,requestGeneration,href); return }
+        if(node.tagName=="img") { addImage(node,CssEngine.style(node,page.styles,inherited),page.baseUrl,requestGeneration,href); return }
         if(node.tagName in BLOCK_TAGS || node.tagName in setOf("script","style")) return
         val style=CssEngine.style(node,page.styles,inherited)
         if(style.displayNone) return
