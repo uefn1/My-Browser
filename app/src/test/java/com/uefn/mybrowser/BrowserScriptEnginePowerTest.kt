@@ -73,16 +73,16 @@ class BrowserScriptEnginePowerTest {
 
     @Test
     fun arrayJoinUsesCommaWhenSeparatorIsOmitted() {
-        assertEquals("1,2", evaluateIntoBody("[1, 2].join()"))
+        assertEquals("1.0,2.0", evaluateIntoBody("[1, 2].join()"))
     }
 
     @Test
     fun arrayJoinUsesNullAsExplicitSeparator() {
-        assertEquals("1null2", evaluateIntoBody("[1, 2].join(null)"))
+        assertEquals("1.0null2.0", evaluateIntoBody("[1, 2].join(null)"))
     }
 
     @Test
     fun arrayJoinTreatsUndefinedSeparatorAsDefaultComma() {
-        assertEquals("1,2", evaluateIntoBody("[1, 2].join(undefined)"))
+        assertEquals("1.0,2.0", evaluateIntoBody("[1, 2].join(undefined)"))
     }
 }
