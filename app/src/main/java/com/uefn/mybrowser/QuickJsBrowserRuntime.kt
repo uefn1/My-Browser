@@ -114,15 +114,27 @@ object QuickJsBrowserRuntime {
  globalThis.navigator={userAgent:'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 MyBrowser/3.0',language:'ja-JP',onLine:true};
  globalThis.location={href:document.URL,assign:()=>{},replace:()=>{},reload:()=>{}};
  globalThis.console={log:()=>{},info:()=>{},warn:()=>{},error:()=>{},debug:()=>{}};
+ globalThis.location=globalThis.location||{href:document.URL,assign:()=>{},replace:()=>{},reload:()=>{}};
  globalThis.setTimeout=(f,d,...a)=>{tasks.push(()=>f(...a));return tasks.length;};globalThis.setInterval=setTimeout;
  globalThis.clearTimeout=globalThis.clearInterval=()=>{};globalThis.queueMicrotask=f=>tasks.push(f);
+ globalThis.requestAnimationFrame=f=>{tasks.push(()=>f(Date.now()));return tasks.length;};globalThis.cancelAnimationFrame=()=>{};
  globalThis.__flushTasks=()=>{let n=0;while(tasks.length&&n++<20)tasks.splice(0).forEach(f=>{try{f();}catch(e){}});};
  globalThis.__dispatchEvent=(id,type)=>{const target=node(id),ev={type,target,currentTarget:target,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},stopPropagation(){this.stop=true;}};
  let cur=target,n=0;while(cur&&n++<64){ev.currentTarget=cur;(listeners.get(cur.__nodeId+':'+type)||[]).slice().forEach(f=>{try{f.call(cur,ev);}catch(e){}});if(ev.stop)break;cur=cur.parentElement;}return !ev.defaultPrevented;};
- globalThis.Event=class Event{constructor(type,o={}){this.type=type;this.bubbles=!!o.bubbles;this.cancelable=!!o.cancelable;}preventDefault(){}stopPropagation(){this.stop=true;}};
+ globalThis.Event=class Event{constructor(type,o={}){this.type=type;this.bubbles=!!o.bubbles;this.cancelable=!!o.cancelable;this.defaultPrevented=false;}preventDefault(){if(this.cancelable)this.defaultPrevented=true;}stopPropagation(){this.stop=true;}};
  globalThis.CustomEvent=class CustomEvent extends Event{constructor(t,o={}){super(t,o);this.detail=o.detail;}};
- globalThis.MutationObserver=class MutationObserver{constructor(cb){this.cb=cb;}observe(){}disconnect(){}};
+ globalThis.MutationObserver=class MutationObserver{constructor(cb){this.cb=cb;}observe(){}disconnect(){}takeRecords(){return[];}};
  globalThis.ResizeObserver=globalThis.IntersectionObserver=MutationObserver;
+ const storage=new Map();globalThis.localStorage=globalThis.sessionStorage={getItem:k=>storage.has(String(k))?storage.get(String(k)):null,setItem:(k,v)=>storage.set(String(k),String(v)),removeItem:k=>storage.delete(String(k)),clear:()=>storage.clear()};
+ globalThis.getComputedStyle=e=>new Proxy({}, {get:(_,k)=>e.style[k]||''});
+ globalThis.fetch=(input,o={})=>Promise.resolve(JSON.parse(inv('request',0,o.method||'GET',JSON.stringify({url:typeof input==='string'?input:input.url})))).then(r=>({ok:r.ok,status:r.status,url:r.url,text:()=>Promise.resolve(r.body),json:()=>Promise.resolve(JSON.parse(r.body)),headers:{get:()=>null},clone(){return this;}}));
+ globalThis.XMLHttpRequest=class XMLHttpRequest{
+  constructor(){this.readyState=0;this.status=0;this.responseText='';this.response=null;this.onreadystatechange=null;this.onload=null;this.onerror=null;}
+  open(method,url,async=true){this._method=method;this._url=url;this._async=async;this.readyState=1;}
+  setRequestHeader(){} getResponseHeader(){return null;}
+  send(){try{const r=JSON.parse(inv('request',0,this._method||'GET',JSON.stringify({url:this._url})));this.status=r.status;this.responseText=r.body;this.response=this.responseText;this.readyState=4;if(this.onreadystatechange)this.onreadystatechange();if(this.onload)this.onload({target:this});}catch(e){if(this.onerror)this.onerror(e);}}
+  abort(){}
+ };
 })();
 """.trimIndent()
 }
