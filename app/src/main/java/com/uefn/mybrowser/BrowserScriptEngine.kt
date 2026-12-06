@@ -3,6 +3,11 @@ package com.uefn.mybrowser
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.pow
 
 /**
@@ -42,6 +47,35 @@ object BrowserScriptEngine {
 
     private val environments = WeakHashMap<BrowserDocument, Environment>()
     private val listeners = WeakHashMap<DomElement, MutableMap<String, MutableList<Any?>>>()
+    private val timerExecutor = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "mybrowser-js-timers").apply { isDaemon = true }
+    }
+    private val nextTimerId = AtomicInteger(1)
+    private val timers = ConcurrentHashMap<Int, ScheduledFuture<*>>()
+
+    private fun scheduleTimer(args: List<Any?>, repeating: Boolean): Int {
+        val callback = args.firstOrNull()
+        if (callback !is FunctionValue && callback !is NativeFunction) return 0
+        val delay = number(args.getOrNull(1)).toLong().coerceIn(0L, 60_000L)
+        val id = nextTimerId.getAndIncrement()
+        val extraArgs = args.drop(2)
+        val task = Runnable {
+            synchronized(this) { invokeCallback(callback, extraArgs) }
+            if (!repeating) timers.remove(id)
+        }
+        val future = if (repeating) {
+            timerExecutor.scheduleAtFixedRate(task, delay, delay.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+        } else {
+            timerExecutor.schedule(task, delay, TimeUnit.MILLISECONDS)
+        }
+        timers[id] = future
+        return id
+    }
+
+    private fun cancelTimer(value: Any?) {
+        val id = number(value).toInt()
+        timers.remove(id)?.cancel(false)
+    }
 
     @Synchronized
     fun execute(source: String, document: BrowserDocument) {
@@ -179,8 +213,10 @@ object BrowserScriptEngine {
             "freeze" to NativeFunction { it.firstOrNull() ?: Undefined },
             "seal" to NativeFunction { it.firstOrNull() ?: Undefined }
         )
-        env.values["setTimeout"] = NativeFunction { args -> invokeCallback(args.firstOrNull(), args.drop(1)); 0 }
-        env.values["clearTimeout"] = NativeFunction { Undefined }
+        env.values["setTimeout"] = NativeFunction { args -> scheduleTimer(args, false) }
+        env.values["clearTimeout"] = NativeFunction { args -> cancelTimer(args.firstOrNull()); Undefined }
+        env.values["setInterval"] = NativeFunction { args -> scheduleTimer(args, true) }
+        env.values["clearInterval"] = NativeFunction { args -> cancelTimer(args.firstOrNull()); Undefined }
         return env
     }
 
@@ -273,8 +309,10 @@ object BrowserScriptEngine {
             "location" -> mapOf("href" to "", "assign" to NativeFunction { Undefined })
             "addEventListener" -> NativeFunction { args -> if (args.size > 1) addListener(target.document.getDocumentElement(), string(args[0]), args[1]); Undefined }
             "removeEventListener" -> NativeFunction { args -> if (args.size > 1) removeListener(target.document.getDocumentElement(), string(args[0]), args[1]); Undefined }
-            "setTimeout" -> NativeFunction { args -> invokeCallback(args.firstOrNull(), args.drop(1)); 0 }
-            "clearTimeout" -> NativeFunction { Undefined }
+            "setTimeout" -> NativeFunction { args -> scheduleTimer(args, false) }
+            "clearTimeout" -> NativeFunction { args -> cancelTimer(args.firstOrNull()); Undefined }
+            "setInterval" -> NativeFunction { args -> scheduleTimer(args, true) }
+            "clearInterval" -> NativeFunction { args -> cancelTimer(args.firstOrNull()); Undefined }
             "innerWidth", "outerWidth", "innerHeight", "outerHeight" -> 0
             else -> Undefined
         }
