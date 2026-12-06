@@ -36,6 +36,8 @@ jobs:
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - name: Verify independent browser implementation
         run: bash scripts/verify-independent-engine.sh
+      - name: Run JavaScript engine unit tests
+        run: gradle --no-daemon --parallel testDebugUnitTest
       - name: Build debug and installable release APKs
         run: gradle --no-daemon --parallel assembleDebug assembleRelease
       - name: Upload debug APK artifact
