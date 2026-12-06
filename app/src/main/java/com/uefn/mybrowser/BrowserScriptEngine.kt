@@ -102,7 +102,16 @@ object BrowserScriptEngine {
     private fun lowerNumericIr(ir: List<NumericIrInstruction>): MutableList<NumericInstruction> =
         ir.mapTo(mutableListOf()) { NumericInstruction(it.opcode, it.operand, it.name) }
 
-    private data class NumericProgram(val instructions: List<NumericInstruction>, val returnsBoolean: Boolean)
+    private data class NumericProgram(
+        val instructions: List<NumericInstruction>,
+        val returnsBoolean: Boolean,
+        val maxStackDepth: Int
+    )
+    // Numeric bytecode never invokes user code, so a per-thread scratch stack can be
+    // safely reused between executions without cross-thread sharing or per-call allocation.
+    private val numericExecutionStack = object : ThreadLocal<DoubleArray>() {
+        override fun initialValue(): DoubleArray = DoubleArray(16)
+    }
     private data class HotNumericEntry(var hits: Int = 0, var attempted: Boolean = false, var program: NumericProgram? = null)
     private val hotNumericExpressions = object : LinkedHashMap<String, HotNumericEntry>(32, 0.75f, true) {}
     private const val NUMERIC_HOT_THRESHOLD = 3
@@ -185,6 +194,7 @@ object BrowserScriptEngine {
         optimizeNumericIr(ir)
         val output = lowerNumericIr(ir)
         var stackDepth = 0
+        var maxStackDepth = 0
         for (instruction in output) {
             if (instruction.opcode == 0 || instruction.opcode == 9) stackDepth++
             else {
@@ -192,6 +202,7 @@ object BrowserScriptEngine {
                 if (stackDepth < needed) return null
                 stackDepth += 1 - needed
             }
+            maxStackDepth = maxOf(maxStackDepth, stackDepth)
         }
         if (stackDepth != 1) return null
         // This baseline tier represents values as Double. A logical expression
@@ -201,7 +212,7 @@ object BrowserScriptEngine {
         val hasLogical = output.any { it.opcode == 19 || it.opcode == 20 }
         val hasBooleanOperand = output.any { it.opcode in 10..18 }
         if (hasLogical && hasBooleanOperand) return null
-        return NumericProgram(output, returnsBoolean)
+        return NumericProgram(output, returnsBoolean, maxStackDepth.coerceAtLeast(1))
     }
 
     // A small optimizing-compiler pass: fold constant unary/binary operations
@@ -292,7 +303,11 @@ object BrowserScriptEngine {
     }
 
     private fun executeNumericProgram(program: NumericProgram, environment: Environment): Any? {
-        val stack = DoubleArray(program.instructions.size.coerceAtLeast(1))
+        var stack = numericExecutionStack.get()
+        if (stack.size < program.maxStackDepth) {
+            stack = DoubleArray(program.maxStackDepth.coerceAtLeast(stack.size * 2))
+            numericExecutionStack.set(stack)
+        }
         var size = 0
         for (instruction in program.instructions) {
             when (instruction.opcode) {
