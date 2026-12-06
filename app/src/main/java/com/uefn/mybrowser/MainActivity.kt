@@ -117,6 +117,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         navigationId.incrementAndGet()
+        if (::pageView.isInitialized) pageView.shutdown()
         worker.shutdownNow()
         super.onDestroy()
     }
