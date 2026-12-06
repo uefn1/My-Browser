@@ -634,7 +634,7 @@ object CssEngine {
             lineHeight = parent?.lineHeight,
             alignItems = parent?.alignItems,
             justifyContent = parent?.justifyContent,
-            gapDp = parent?.gapDp
+            gapDp = parent?.gapDp ?: 0f
         )
         val winners = linkedMapOf<String, Winner>()
         fun add(values: Map<String, String>, important: Set<String>, specificity: Int, order: Int) {
