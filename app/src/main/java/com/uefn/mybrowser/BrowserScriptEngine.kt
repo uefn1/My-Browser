@@ -120,7 +120,7 @@ object BrowserScriptEngine {
 
     // 0=constant, 1=negate, 2..7=arithmetic, 8=unary plus, 9=load number,
     // 10..17=numeric comparisons, 18=logical not, 19=logical and, 20=logical or.
-    private fun compileNumericExpression(source: String): NumericProgram? {
+    private fun compileNumericExpression(source: String, parameterNames: List<String> = emptyList()): NumericProgram? {
         val tokens = Lexer(source).scan().dropLast(1)
         if (tokens.isEmpty()) return null
         val ir = mutableListOf<NumericIrInstruction>()
@@ -145,7 +145,9 @@ object BrowserScriptEngine {
                     ir += NumericIrInstruction(0, value)
                 } else {
                     if (token.text in setOf("true", "false", "null", "undefined", "NaN", "Infinity", "this")) return null
-                    ir += NumericIrInstruction(9, name = token.text)
+                    val parameterIndex = parameterNames.indexOf(token.text)
+                    if (parameterIndex >= 0) ir += NumericIrInstruction(21, parameterIndex.toDouble())
+                    else ir += NumericIrInstruction(9, name = token.text)
                 }
                 expectOperand = false
                 continue
@@ -196,7 +198,7 @@ object BrowserScriptEngine {
         var stackDepth = 0
         var maxStackDepth = 0
         for (instruction in output) {
-            if (instruction.opcode == 0 || instruction.opcode == 9) stackDepth++
+            if (instruction.opcode == 0 || instruction.opcode == 9 || instruction.opcode == 21) stackDepth++
             else {
                 val needed = if (instruction.opcode == 1 || instruction.opcode == 8 || instruction.opcode == 18) 1 else 2
                 if (stackDepth < needed) return null
@@ -302,7 +304,7 @@ object BrowserScriptEngine {
         output += NumericIrInstruction(opcode)
     }
 
-    private fun executeNumericProgram(program: NumericProgram, environment: Environment): Any? {
+    private fun executeNumericProgram(program: NumericProgram, environment: Environment, arguments: List<Any?> = emptyList()): Any? {
         var stack = numericExecutionStack.get()
         if (stack.size < program.maxStackDepth) {
             stack = DoubleArray(program.maxStackDepth.coerceAtLeast(stack.size * 2))
@@ -312,6 +314,13 @@ object BrowserScriptEngine {
         for (instruction in program.instructions) {
             when (instruction.opcode) {
                 0 -> stack[size++] = instruction.operand
+                21 -> {
+                    // Function parameters are loaded from the current call's argument frame,
+                    // avoiding lexical-environment lookup and stale activation-frame caches.
+                    val value = arguments.getOrNull(instruction.operand.toInt())
+                    if (value !is Number) return null
+                    stack[size++] = value.toDouble()
+                }
                 9 -> {
                     // Only actual numeric values are specialized; coercion stays in the interpreter.
                     var owner = instruction.cachedEnvironment
@@ -1299,11 +1308,11 @@ object BrowserScriptEngine {
                 if (!function.numericCompilationAttempted) {
                     function.numericCompilationAttempted = true
                     function.optimizedReturnExpression = expression
-                    function.optimizedReturnProgram = compileNumericExpression(expression)
+                    function.optimizedReturnProgram = compileNumericExpression(expression, function.parameters)
                 }
                 val program = function.optimizedReturnProgram
                     .takeIf { function.optimizedReturnExpression == expression }
-                val compiledResult = program?.let { executeNumericProgram(it, local) }
+                val compiledResult = program?.let { executeNumericProgram(it, local, args) }
                 // A failed guard (for example, a non-numeric captured variable) deopts
                 // to the ordinary expression evaluator without changing JS semantics.
                 val result = compiledResult ?: evaluateExpression(expression, local)
