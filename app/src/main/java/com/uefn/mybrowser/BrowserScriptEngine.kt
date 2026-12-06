@@ -65,22 +65,23 @@ object BrowserScriptEngine {
         }
         private fun blockSource():String{if(!eat("{")){statement();return ""};val b=StringBuilder();var d=1;while(d>0&&ts[i].k!=4){val x=take();if(x.s=="{")d++;if(x.s=="}")d--;if(d>0)b.append(if(x.k==2)"'${x.s}'" else x.s).append(' ')};return b.toString()}
         private fun functionBody():Pair<List<String>,String>{need("(");val ps=mutableListOf<String>();if(!at(")")){do{ps+=ident()}while(eat(","))};need(")");return ps to blockSource()}
+        private fun resolve(v:Any?):Any?=if(v is Ref)env.get(v.name)else v
         private fun expr():Any?=assign()
-        private fun assign():Any?{val left=logicOr();if(eat("=","+=","-=","*=","/=")){val op=ts[i-1].s;val v=assign();when(left){is Ref->env.set(left.name,if(op=="=")v else bin(env.get(left.name),op.dropLast(1),v));is PropRef->put(left.obj,left.key,if(op=="=")v else bin(prop(left.obj,left.key),op.dropLast(1),v))};return v};return left}
+        private fun assign():Any?{val left=logicOr();if(eat("=","+=","-=","*=","/=")){val op=ts[i-1].s;val v=resolve(assign());when(left){is Ref->env.set(left.name,if(op=="=")v else bin(env.get(left.name),op.dropLast(1),v));is PropRef->put(left.obj,left.key,if(op=="=")v else bin(prop(left.obj,left.key),op.dropLast(1),v))};return v};return left}
         private data class Ref(val name:String);private data class PropRef(val obj:Any?,val key:String)
-        private fun logicOr():Any?{var a=logicAnd();while(eat("||")){val b=logicAnd();a=if(truth(a))a else b};return a}
-        private fun logicAnd():Any?{var a=equality();while(eat("&&")){val b=equality();a=if(truth(a))b else a};return a}
-        private fun equality():Any?{var a=compare();while(eat("==","!=","===","!==")){val o=ts[i-1].s;a=bin(a,o,compare())};return a}
-        private fun compare():Any?{var a=term();while(eat(">","<",">=","<=")){val o=ts[i-1].s;a=bin(a,o,term())};return a}
-        private fun term():Any?{var a=factor();while(eat("+","-")){val o=ts[i-1].s;a=bin(a,o,factor())};return a}
+        private fun logicOr():Any?{var a=logicAnd();while(eat("||")){val b=logicAnd();a=if(truth(resolve(a)))resolve(a) else resolve(b)};return a}
+        private fun logicAnd():Any?{var a=equality();while(eat("&&")){val b=equality();a=if(truth(resolve(a)))resolve(b) else resolve(a)};return a}
+        private fun equality():Any?{var a=compare();while(eat("==","!=","===","!==")){val o=ts[i-1].s;a=bin(resolve(a),o,resolve(compare()))};return a}
+        private fun compare():Any?{var a=term();while(eat(">","<",">=","<=")){val o=ts[i-1].s;a=bin(resolve(a),o,resolve(term()))};return a}
+        private fun term():Any?{var a=factor();while(eat("+","-")){val o=ts[i-1].s;a=bin(resolve(a),o,resolve(factor()))};return a}
         private fun factor():Any?{var a=unary();while(eat("*","/","%")){val o=ts[i-1].s;a=bin(a,o,factor())};return a}
-        private fun unary():Any?{if(eat("!","-","+")){val o=ts[i-1].s;val v=unary();return when(o){"!"->!truth(v);"-"->-num(v);else->num(v)}};return postfix()}
+        private fun unary():Any?{if(eat("!","-","+")){val o=ts[i-1].s;val v=resolve(unary());return when(o){"!"->!truth(v);"-"->-num(v);else->num(v)}};return postfix()}
         private fun postfix():Any?{
             var a=primary()
             while(true)when{
-                eat(".")-> {val k=ident();a=prop(a,k)}
-                eat("[")-> {val k=str(expr());need("]");a=prop(a,k)}
-                eat("(")-> {val args=mutableListOf<Any?>();if(!at(")")){do{args+=expr()}while(eat(","))};need(")");a=call(a,args)}
+                eat(".")-> {val k=ident();a=prop(resolve(a),k)}
+                eat("[")-> {val k=str(resolve(expr()));need("]");a=prop(resolve(a),k)}
+                eat("(")-> {val args=mutableListOf<Any?>();if(!at(")")){do{args+=resolve(expr())}while(eat(","))};need(")");a=call(resolve(a),args)}
                 else->return a
             }
         }
@@ -91,8 +92,8 @@ object BrowserScriptEngine {
         }
         private fun primary():Any?{
             if(eat("(")){val a=expr();need(")");return a}
-            if(eat("[")){val a=mutableListOf<Any?>();if(!at("]")){do{a+=expr()}while(eat(","))};need("]");return a}
-            if(eat("{")){val a=linkedMapOf<String,Any?>();if(!at("}")){do{val k=take().s;need(":");a[k]=expr()}while(eat(","))};need("}");return a}
+            if(eat("[")){val a=mutableListOf<Any?>();if(!at("]")){do{a+=resolve(expr())}while(eat(","))};need("]");return a}
+            if(eat("{")){val a=linkedMapOf<String,Any?>();if(!at("}")){do{val k=take().s;need(":");a[k]=resolve(expr())}while(eat(","))};need("}");return a}
             if(eat("function")){val (p,b)=functionBody();return Fn(p,b,env)}
             val x=take();return when(x.k){0->when(x.s){"true"->true;"false"->false;"null"->null;"undefined"->Undef;else->Ref(x.s)};1->x.s.toDouble();2->x.s.substring(1,x.s.length-1);else->error("Unexpected token ${x.s}")}
         }
