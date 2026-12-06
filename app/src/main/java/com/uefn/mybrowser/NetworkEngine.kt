@@ -4,76 +4,56 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLConnection
+import java.nio.charset.Charset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 
-data class EnginePage(val url: String, val title: String, val blocks: List<PageBlock>)
-data class PageBlock(val text: String, val level: Int = 0)
-
 object NetworkEngine {
-    private val cache = ConcurrentHashMap<String, ByteArray>()
-    fun load(address: String): EnginePage {
-        val connection = URL(address).openConnection() as URLConnection
-        connection.connectTimeout = 12000
-        connection.readTimeout = 20000
-        connection.setRequestProperty("User-Agent", "MyBrowser/2.0 (IndependentEngine)")
-        connection.setRequestProperty("Accept", "text/html,application/xhtml+xml")
-        connection.setRequestProperty("Accept-Encoding", "gzip")
-        connection.setRequestProperty("Connection", "keep-alive")
-        val bytes = cache[address] ?: run {
-            val input = if (connection is HttpURLConnection) {
-                connection.instanceFollowRedirects = true
-                connection.connect()
-                val stream = connection.inputStream
-                if (connection.contentEncoding.equals("gzip", true)) GZIPInputStream(stream) else stream
-            } else connection.getInputStream()
-            val output = ByteArrayOutputStream()
-            input.use { it.copyTo(output) }
-            output.toByteArray().also { if (it.size < 2_000_000) cache[address] = it }
-        }
-        val html = bytes.toString(Charsets.UTF_8)
-        return HtmlEngine.parse(address, html)
-    }
-}
+    private data class CacheEntry(val bytes:ByteArray,val storedAt:Long)
+    private val cache=ConcurrentHashMap<String,CacheEntry>()
+    private const val DOCUMENT_LIMIT=4*1024*1024
+    private const val RESOURCE_LIMIT=8*1024*1024
 
-object HtmlEngine {
-    fun parse(url: String, html: String): EnginePage {
-        val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(html)?.groupValues?.get(1)
-            ?.let(::plainText)?.ifBlank { null } ?: url
-        val body = Regex("(?is)<body[^>]*>(.*?)</body>").find(html)?.groupValues?.get(1) ?: html
-        val blocks = mutableListOf<PageBlock>()
-        val token = Regex("(?is)<(h[1-6]|p|div|li|blockquote|br|hr|pre)[^>]*>|</(h[1-6]|p|div|li|blockquote|pre)>")
-        var cursor = 0
-        var current = StringBuilder()
-        var level = 0
-        fun flush() {
-            val value = plainText(current.toString()).trim()
-            if (value.isNotEmpty()) blocks += PageBlock(value, level)
-            current = StringBuilder()
+    fun load(address:String):EnginePage {
+        require(address.startsWith("https://",true)||address.startsWith("http://",true)) { "Only HTTP and HTTPS URLs are supported" }
+        val response=fetch(address,DOCUMENT_LIMIT)
+        val charsetName=response.second.substringAfter("charset=","").substringBefore(';').trim().trim('"')
+        val charset=try { if(charsetName.isBlank()) Charsets.UTF_8 else Charset.forName(charsetName) } catch(_:Exception){ Charsets.UTF_8 }
+        val html=response.first.toString(charset)
+        return HtmlEngine.parse(response.third,html) { resourceUrl ->
+            try {
+                val item=fetch(resourceUrl,DOCUMENT_LIMIT)
+                val type=item.second.substringBefore(';').trim().lowercase()
+                if(type.contains("text")||type.contains("javascript")||type.contains("css")||type.isBlank()) item.first.toString(Charsets.UTF_8) else null
+            } catch(_:Exception){ null }
         }
-        token.findAll(body).forEach { match ->
-            current.append(body.substring(cursor, match.range.first))
-            val tag = (match.groupValues[1].ifEmpty { match.groupValues[2] }).lowercase()
-            if (tag.startsWith("h") && tag.length == 2) {
-                flush(); level = tag.substring(1).toIntOrNull() ?: 0
-            } else if (tag == "br" || tag == "hr" || tag.startsWith("p") || tag.startsWith("div") || tag == "li" || tag == "blockquote" || tag == "pre") {
-                flush(); level = if (tag == "li") 0 else level
-            } else if (tag.startsWith("h") || tag == "p" || tag == "div" || tag == "li" || tag == "pre") {
-                flush(); level = 0
-            }
-            cursor = match.range.last + 1
-        }
-        current.append(body.substring(cursor))
-        flush()
-        if (blocks.isEmpty()) blocks += PageBlock(plainText(body))
-        return EnginePage(url, title, blocks)
     }
 
-    private fun plainText(value: String): String = value
-        .replace(Regex("(?is)<script[^>]*>.*?</script>"), "")
-        .replace(Regex("(?is)<style[^>]*>.*?</style>"), "")
-        .replace(Regex("(?is)<[^>]+>"), " ")
-        .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
-        .replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
-        .replace(Regex("\\s+"), " ")
+    fun fetchImage(url:String):ByteArray {
+        require(url.startsWith("https://",true)||url.startsWith("http://",true))
+        return fetch(url,RESOURCE_LIMIT).first
+    }
+
+    private fun fetch(address:String,maxBytes:Int):Triple<ByteArray,String,String> {
+        val cached=cache[address]
+        if(cached!=null && System.currentTimeMillis()-cached.storedAt<60_000L)
+            return Triple(cached.bytes,"text/html; charset=utf-8",address)
+        val connection=URL(address).openConnection() as URLConnection
+        connection.connectTimeout=12_000; connection.readTimeout=20_000
+        connection.setRequestProperty("User-Agent","MyBrowser/3.0 (IndependentEngine)")
+        connection.setRequestProperty("Accept","text/html,application/xhtml+xml,text/css,image/avif,image/webp,image/*,*/*;q=0.8")
+        connection.setRequestProperty("Accept-Encoding","gzip")
+        connection.setRequestProperty("Connection","keep-alive")
+        if(connection is HttpURLConnection) { connection.instanceFollowRedirects=true; connection.requestMethod="GET"; connection.connect() }
+        val stream=connection.getInputStream()
+        val decoded=if(connection.contentEncoding.equals("gzip",true)) GZIPInputStream(stream) else stream
+        val output=ByteArrayOutputStream()
+        decoded.use { input ->
+            val buffer=ByteArray(16*1024); var total=0
+            while(true) { val count=input.read(buffer); if(count<0) break; total+=count; require(total<=maxBytes) { "Resource exceeds size limit" }; output.write(buffer,0,count) }
+        }
+        val bytes=output.toByteArray(); val type=connection.contentType.orEmpty(); val finalUrl=connection.url.toString()
+        if(bytes.size<=2*1024*1024) cache[address]=CacheEntry(bytes,System.currentTimeMillis())
+        return Triple(bytes,type,finalUrl)
+    }
 }
