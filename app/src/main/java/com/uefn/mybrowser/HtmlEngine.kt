@@ -26,21 +26,21 @@ object HtmlEngine {
             if(src.startsWith("<!--",i)) { val e=src.indexOf("-->",i+4); i=if(e<0) src.length else e+3; continue }
             if(src[i]!='<') {
                 val n=src.indexOf('<',i).let { if(it<0) src.length else it }
-                stack.last().children += DomElement("#text",ownText=decode(src.substring(i,n))); i=n; continue
+                stack.last().appendChild(DomElement("#text",ownText=decode(src.substring(i,n)))); i=n; continue
             }
             val end=findTagEnd(src,i+1)
-            if(end<0) { stack.last().children += DomElement("#text",ownText="<"); i++; continue }
+            if(end<0) { stack.last().appendChild(DomElement("#text",ownText="<")); i++; continue }
             val token=src.substring(i+1,end).trim(); i=end+1
             if(token.isEmpty() || token.startsWith("!") || token.startsWith("?")) continue
             val closing=token.startsWith("/")
             val body=if(closing) token.substring(1).trim() else token
             val tag=Regex("^([A-Za-z0-9:-]+)").find(body)?.groupValues?.get(1)?.lowercase() ?: continue
             if(closing) { val index=stack.indexOfLast { it.tagName==tag }; if(index>0) while(stack.size>index) stack.removeLast(); continue }
-            val node=DomElement(tag,parseAttributes(body.substring(tag.length))); stack.last().children += node
+            val node=DomElement(tag,parseAttributes(body.substring(tag.length))); stack.last().appendChild(node)
             if(tag in DomElement.VOID_TAGS) continue
             if(tag=="script" || tag=="style") {
                 val close=Regex("(?is)</"+tag+"\\s*>").find(src,i)
-                if(close!=null) { node.children += DomElement("#text",ownText=src.substring(i,close.range.first)); i=close.range.last+1 }
+                if(close!=null) { node.appendChild(DomElement("#text",ownText=src.substring(i,close.range.first))); i=close.range.last+1 }
                 continue
             }
             if(tag=="p" && stack.last().tagName=="p") stack.removeLast()
