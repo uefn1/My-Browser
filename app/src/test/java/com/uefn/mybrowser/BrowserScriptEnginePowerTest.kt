@@ -211,7 +211,7 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun repeatedSimpleForLoopTiersUpWithCompiledConditionAndUpdate() {
         assertEquals(
-            "12.0",
+            "6.0",
             executeIntoBody("var total = 0; for (var i = 0; i < 4; i++) { total += i; } total = 0; for (var i = 0; i < 4; i++) { total += i; } document.body.textContent = total;")
         )
     }
