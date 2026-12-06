@@ -9,7 +9,6 @@ import java.net.URL
 import java.net.URLConnection
 import java.nio.charset.Charset
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
@@ -41,20 +40,20 @@ object NetworkEngine {
         val html=response.first.toString(charset)
         // Fetch external stylesheets and scripts concurrently before DOM/CSS/JS processing.
         // This avoids the old waterfall where each resource waited for the previous one.
-        val baseUrl=Regex("""(?is)<base\\b[^>]*href\\s*=\\s*["']([^"']+)["']""")
+        val baseUrl=Regex("""(?is)<base\b[^>]*href\s*=\s*["']([^"']+)["']""")
             .find(html)?.groupValues?.get(1)?.let { try { URLResolver.resolve(response.third,it) } catch(_:Exception) { response.third } }
             ?: response.third
         val resources=linkedSetOf<String>()
-        Regex("""(?is)<link\\b[^>]*>""").findAll(html).forEach { match ->
+        Regex("""(?is)<link\b[^>]*>""").findAll(html).forEach { match ->
             val tag=match.value
-            val rel=Regex("""(?i)\\brel\\s*=\\s*["']?([^\\s"' >]+)""").find(tag)?.groupValues?.get(1).orEmpty()
-            val href=Regex("""(?i)\\bhref\\s*=\\s*["']([^"']+)["']""").find(tag)?.groupValues?.get(1)
+            val rel=Regex("""(?i)\brel\s*=\s*["']?([^\s"' >]+)""").find(tag)?.groupValues?.get(1).orEmpty()
+            val href=Regex("""(?i)\bhref\s*=\s*["']([^"']+)["']""").find(tag)?.groupValues?.get(1)
             if(rel.contains("stylesheet",true) && href!=null) try { resources += URLResolver.resolve(baseUrl,href) } catch(_:Exception) {}
         }
-        Regex("""(?is)<script\\b[^>]*>""").findAll(html).forEach { match ->
+        Regex("""(?is)<script\b[^>]*>""").findAll(html).forEach { match ->
             val tag=match.value
-            val type=Regex("""(?i)\\btype\\s*=\\s*["']?([^\\s"'>]+)""").find(tag)?.groupValues?.get(1).orEmpty()
-            val src=Regex("""(?i)\\bsrc\\s*=\\s*["']([^"']+)["']""").find(tag)?.groupValues?.get(1)
+            val type=Regex("""(?i)\btype\s*=\s*["']?([^\s"'>]+)""").find(tag)?.groupValues?.get(1).orEmpty()
+            val src=Regex("""(?i)\bsrc\s*=\s*["']([^"']+)["']""").find(tag)?.groupValues?.get(1)
             if(src!=null && (type.isBlank() || type.contains("javascript") || type.contains("ecmascript"))) {
                 try { resources += URLResolver.resolve(baseUrl,src) } catch(_:Exception) {}
             }
