@@ -73,6 +73,7 @@ class EngineView(context: Context) : ViewGroup(context) {
         navigate=onNavigate
         val bodyStyle=CssEngine.style(page.body,page.styles)
         setBackgroundColor(bodyStyle.backgroundColor?.let { applyOpacity(it, bodyStyle.opacity) } ?: Color.WHITE)
+        setPadding(dp(8),dp(8),dp(8),dp(16))
         addNode(page.body,CssStyle(),page,generation,null)
         requestLayout()
         invalidate()
@@ -87,6 +88,7 @@ class EngineView(context: Context) : ViewGroup(context) {
         val href=if(node.tagName=="a") node.getAttribute("href") ?: linkHref else linkHref
         if(isBlockElement(node,style)) {
             val parts=mutableListOf<TextPart>()
+            if(node.tagName=="li") parts += TextPart("• ",null,style)
             node.children.forEach { collectInline(it,style,href,page,parts) }
             if(parts.any { it.value.isNotBlank() }) sourceItems += TextSource(parts,style)
             node.children.forEach { child ->
@@ -248,8 +250,18 @@ class EngineView(context: Context) : ViewGroup(context) {
                     val style=item.style
                     val marginTop=dp(style.marginTopDp).toFloat()
                     val marginBottom=dp(style.marginBottomDp).toFloat()
-                    val pad=dp(style.paddingDp)
-                    val layoutWidth=(contentWidth-pad*2).coerceAtLeast(1)
+                    val marginLeft=dp(style.marginLeftDp)
+                    val marginRight=dp(style.marginRightDp)
+                    val padTop=dp(style.paddingDp)
+                    val padLeft=dp(style.paddingLeftDp)
+                    val padRight=dp(style.paddingRightDp)
+                    val availableWidth=(contentWidth-marginLeft-marginRight).coerceAtLeast(1)
+                    val requestedWidth=style.widthDp?.let { dp(it) }
+                        ?: style.widthPercent?.let { (availableWidth*it/100f).toInt() }
+                        ?: availableWidth
+                    val blockWidth=requestedWidth.coerceIn(1,availableWidth)
+                        .coerceAtMost(style.maxWidthDp?.let { dp(it) } ?: availableWidth)
+                    val layoutWidth=(blockWidth-padLeft-padRight).coerceAtLeast(1)
                     val text=buildText(item.parts,style.fontSizeSp ?: 16f)
                     if(text.isNotEmpty()) {
                         val paint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -270,11 +282,13 @@ class EngineView(context: Context) : ViewGroup(context) {
                         val layout=StaticLayout.Builder.obtain(text,0,text.length,paint,layoutWidth)
                             .setAlignment(alignment).setIncludePad(false).setLineSpacing(dp(2).toFloat(),(style.lineHeight ?: 1f).coerceIn(0.75f,2.5f)).build()
                         y+=marginTop
-                        val top=y+pad
-                        val left=paddingLeft+pad.toFloat()
-                        val rect=RectF(paddingLeft.toFloat(),y,width-paddingRight.toFloat(),y+layout.height+pad*2)
+                        val blockLeft=paddingLeft+marginLeft+
+                            if(style.align=="center" || style.justifyContent=="center") ((availableWidth-blockWidth)/2f) else 0f
+                        val top=y+padTop
+                        val left=blockLeft+padLeft
+                        val rect=RectF(blockLeft,y,blockLeft+blockWidth,y+layout.height+padTop*2)
                         result += TextLayout(text,layout,left,top,style.backgroundColor?.let { applyOpacity(it,style.opacity) },rect)
-                        y+=layout.height+pad*2+marginBottom
+                        y+=layout.height+padTop*2+marginBottom
                     }
                 }
                 is ControlSource -> {
@@ -287,8 +301,11 @@ class EngineView(context: Context) : ViewGroup(context) {
                     val w=requested.coerceIn(1,contentWidth).coerceAtMost(limit.coerceAtLeast(1))
                     val h=style.heightDp?.let { dp(it) } ?: if(item.view is EditText) dp(48) else dp(44)
                     y+=dp(style.marginTopDp).toFloat()
-                    val left=paddingLeft+if(style.align=="center" || style.alignItems=="center" || style.justifyContent=="center") ((contentWidth-w)/2f) else 0f
-                    val rect=RectF(left,y,left+w,y+h)
+                    val horizontal=dp(style.marginLeftDp)
+                    val available=(contentWidth-horizontal-dp(style.marginRightDp)).coerceAtLeast(1)
+                    val actualWidth=w.coerceAtMost(available)
+                    val left=paddingLeft+horizontal+if(style.align=="center" || style.alignItems=="center" || style.justifyContent=="center") ((available-actualWidth)/2f) else 0f
+                    val rect=RectF(left,y,left+actualWidth,y+h)
                     result += ControlLayout(item,rect)
                     item.view.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY))
                     y+=h+dp(style.marginBottomDp)
@@ -298,8 +315,12 @@ class EngineView(context: Context) : ViewGroup(context) {
                     val marginBottom=dp(item.style.marginBottomDp).toFloat()
                     y+=marginTop
                     val bitmap=item.bitmap
-                    val maxWidth=contentWidth.toFloat()
-                    val maxHeight=dp(600).toFloat()
+                    val horizontal=dp(item.style.marginLeftDp)
+                    val available=(contentWidth-horizontal-dp(item.style.marginRightDp)).coerceAtLeast(1)
+                    val maxWidth=(item.style.widthDp?.let { dp(it) }
+                        ?: item.style.widthPercent?.let { (available*it/100f).toInt() }
+                        ?: available).coerceIn(1,available).toFloat()
+                    val maxHeight=item.style.heightDp?.let { dp(it).toFloat() } ?: dp(600).toFloat()
                     val w:Float
                     val h:Float
                     if(bitmap==null || bitmap.width<=0 || bitmap.height<=0) { w=maxWidth; h=dp(110).toFloat() }
@@ -307,7 +328,8 @@ class EngineView(context: Context) : ViewGroup(context) {
                         val factor=minOf(1f,maxWidth/bitmap.width.toFloat(),maxHeight/bitmap.height.toFloat())
                         w=bitmap.width*factor; h=bitmap.height*factor
                     }
-                    result += ImageLayout(item,RectF(paddingLeft.toFloat(),y,paddingLeft+w,y+h))
+                    val left=paddingLeft+horizontal+if(item.style.align=="center") ((available-w)/2f) else 0f
+                    result += ImageLayout(item,RectF(left,y,left+w,y+h))
                     y+=h+marginBottom
                 }
             }
