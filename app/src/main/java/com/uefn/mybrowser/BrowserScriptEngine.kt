@@ -57,6 +57,132 @@ object BrowserScriptEngine {
     private const val MAX_COMPILED_SOURCE_CHARS = 4 * 1024 * 1024
     private const val MAX_CACHEABLE_SCRIPT_CHARS = 256 * 1024
 
+    // A small baseline bytecode tier for repeatedly evaluated numeric expressions.
+    // Unsupported JavaScript syntax always falls back to the existing interpreter.
+    private data class NumericInstruction(val opcode: Int, val operand: Double = 0.0)
+    private data class NumericProgram(val instructions: List<NumericInstruction>)
+    private data class HotNumericEntry(var hits: Int = 0, var program: NumericProgram? = null)
+    private val hotNumericExpressions = object : LinkedHashMap<String, HotNumericEntry>(32, 0.75f, true) {}
+    private const val NUMERIC_HOT_THRESHOLD = 3
+    private const val MAX_HOT_NUMERIC_EXPRESSIONS = 256
+
+    // Opcodes: 0=constant, 1=negate, 2=add, 3=subtract, 4=multiply,
+    // 5=divide, 6=remainder, 7=power.
+    private fun compileNumericExpression(source: String): NumericProgram? {
+        val tokens = Lexer(source).scan().dropLast(1)
+        if (tokens.isEmpty()) return null
+        val output = mutableListOf<NumericInstruction>()
+        val operators = mutableListOf<String>()
+        val precedence = mapOf("u+" to 4, "u-" to 4, "**" to 3, "*" to 2, "/" to 2, "%" to 2, "+" to 1, "-" to 1)
+        var expectOperand = true
+        for (token in tokens) {
+            if (token.kind == 1) {
+                if (!expectOperand) return null
+                val value = token.text.toDoubleOrNull() ?: return null
+                output += NumericInstruction(0, value)
+                expectOperand = false
+                continue
+            }
+            val op = token.text
+            if (op == "(") {
+                if (!expectOperand) return null
+                operators += op
+            } else if (op == ")") {
+                if (expectOperand) return null
+                while (operators.isNotEmpty() && operators.last() != "(") emitNumericOperator(operators.removeAt(operators.lastIndex), output)
+                if (operators.isEmpty()) return null
+                operators.removeAt(operators.lastIndex)
+                expectOperand = false
+            } else {
+                val normalized = if (expectOperand && (op == "+" || op == "-")) "u$op" else op
+                if (normalized !in precedence) return null
+                if (expectOperand && normalized !in setOf("u+", "u-")) return null
+                while (operators.isNotEmpty() && operators.last() != "(") {
+                    val top = operators.last()
+                    val topPrec = precedence[top] ?: break
+                    val currentPrec = precedence[normalized] ?: break
+                    val rightAssociative = normalized == "**" || normalized == "u+" || normalized == "u-"
+                    if (topPrec > currentPrec || (topPrec == currentPrec && !rightAssociative)) {
+                        emitNumericOperator(operators.removeAt(operators.lastIndex), output)
+                    } else break
+                }
+                operators += normalized
+                expectOperand = true
+            }
+        }
+        if (expectOperand) return null
+        while (operators.isNotEmpty()) {
+            val op = operators.removeAt(operators.lastIndex)
+            if (op == "(") return null
+            emitNumericOperator(op, output)
+        }
+        var stackDepth = 0
+        for (instruction in output) {
+            if (instruction.opcode == 0) stackDepth++
+            else {
+                val needed = if (instruction.opcode == 1) 1 else 2
+                if (stackDepth < needed) return null
+                stackDepth += 1 - needed
+            }
+        }
+        return if (stackDepth == 1) NumericProgram(output) else null
+    }
+
+    private fun emitNumericOperator(operator: String, output: MutableList<NumericInstruction>) {
+        val opcode = when (operator) {
+            "u+", "u-" -> 1
+            "+" -> 2
+            "-" -> 3
+            "*" -> 4
+            "/" -> 5
+            "%" -> 6
+            "**" -> 7
+            else -> return
+        }
+        output += NumericInstruction(if (operator == "u+") 8 else opcode)
+    }
+
+    private fun executeNumericProgram(program: NumericProgram): Double {
+        val stack = DoubleArray(program.instructions.size.coerceAtLeast(1))
+        var size = 0
+        for (instruction in program.instructions) {
+            when (instruction.opcode) {
+                0 -> stack[size++] = instruction.operand
+                8 -> Unit
+                1 -> stack[size - 1] = -stack[size - 1]
+                else -> {
+                    val right = stack[--size]
+                    val left = stack[size - 1]
+                    stack[size - 1] = when (instruction.opcode) {
+                        2 -> left + right
+                        3 -> left - right
+                        4 -> left * right
+                        5 -> left / right
+                        6 -> left % right
+                        7 -> left.pow(right)
+                        else -> Double.NaN
+                    }
+                }
+            }
+        }
+        return stack[0]
+    }
+
+    private fun runHotNumericExpression(source: String): Double? {
+        val entry = hotNumericExpressions.getOrPut(source) { HotNumericEntry() }
+        entry.hits++
+        if (entry.program == null && entry.hits >= NUMERIC_HOT_THRESHOLD) {
+            entry.program = compileNumericExpression(source)
+        }
+        while (hotNumericExpressions.size > MAX_HOT_NUMERIC_EXPRESSIONS) {
+            val iterator = hotNumericExpressions.entries.iterator()
+            if (!iterator.hasNext()) break
+            iterator.next()
+            iterator.remove()
+        }
+        return entry.program?.let(::executeNumericProgram)
+    }
+
     private fun compile(source: String): CompiledScript {
         if (source.length > MAX_CACHEABLE_SCRIPT_CHARS) return CompiledScript(Lexer(source).scan())
         val cached = compiledScripts[source]
@@ -1174,6 +1300,8 @@ object BrowserScriptEngine {
 
         private fun evaluateExpression(source: String, env: Environment): Any? {
             if (source.isBlank()) return Undefined
+            val hotResult = runHotNumericExpression(source)
+            if (hotResult != null) return hotResult
             val parser = Parser(compile(source).tokens, env)
             return parser.resolve(parser.expression())
         }
