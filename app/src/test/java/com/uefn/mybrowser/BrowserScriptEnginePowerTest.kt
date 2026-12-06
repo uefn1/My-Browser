@@ -85,4 +85,14 @@ class BrowserScriptEnginePowerTest {
     fun arrayJoinTreatsUndefinedSeparatorAsDefaultComma() {
         assertEquals("1.0,2.0", evaluateIntoBody("[1, 2].join(undefined)"))
     }
+
+    @Test
+    fun hotNumericLoopConditionRunsWithChangingNumericVariable() {
+        assertEquals("5.0", evaluateIntoBody("var x = 0; while (x < 2 + 3) { x++; } x"))
+    }
+
+    @Test
+    fun hotNumericExpressionFallsBackWhenVariableChangesType() {
+        assertEquals("4.0", evaluateIntoBody("var x = 0; while (x < 4) { x++; if (x === 2) x = '2'; } x"))
+    }
 }
