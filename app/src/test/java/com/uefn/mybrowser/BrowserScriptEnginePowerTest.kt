@@ -31,6 +31,21 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun findIndexUsesActualIndexForDuplicateValues() {
+        assertEquals("1", evaluateIntoBody("[7, 7].findIndex((value, index) => index === 1)"))
+    }
+
+    @Test
+    fun findReturnsMatchingDuplicateAtActualIndex() {
+        assertEquals("7", evaluateIntoBody("[7, 7].find((value, index) => index === 1)"))
+    }
+
+    @Test
+    fun everyUsesActualIndexForDuplicateValues() {
+        assertEquals("true", evaluateIntoBody("[7, 7].every((value, index) => index < 2)"))
+    }
+
+    @Test
     fun parenthesizedNegativeBaseRemainsNegative() {
         assertEquals("4.0", evaluateIntoBody("(-2) ** 2"))
     }
