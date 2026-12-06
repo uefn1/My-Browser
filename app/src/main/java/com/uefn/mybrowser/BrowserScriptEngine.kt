@@ -53,7 +53,6 @@ object BrowserScriptEngine {
         // A small polymorphic inline cache: each argument-type signature owns
         // independent feedback and bytecode, preventing one signature poisoning another.
         val specializations = object : LinkedHashMap<String, FunctionSpecialization>(8, 0.75f, true) {}
-        var activeSpecialization: FunctionSpecialization = FunctionSpecialization()
     }
     private class NativeFunction(val invoke: (List<Any?>) -> Any?)
     private class DocumentValue(val document: BrowserDocument)
@@ -1112,9 +1111,8 @@ object BrowserScriptEngine {
         val signature = args.joinToString("|") { typeOf(it) }
         val specialization = function.specializations.getOrPut(signature) { FunctionSpecialization() }
         specialization.calls++
-        function.activeSpecialization = specialization
-        // Bound per-function feedback memory; the currently selected entry remains
-        // reachable through activeSpecialization even if it is the eldest entry.
+        // Bound per-function feedback memory while keeping the selected entry in
+        // this invocation's local variable (safe for re-entrant calls).
         while (function.specializations.size > 8) {
             val iterator = function.specializations.entries.iterator()
             if (!iterator.hasNext()) break
@@ -1128,7 +1126,7 @@ object BrowserScriptEngine {
         }
 
         return Parser(emptyList(), function.closure)
-            .invokeFunctionBody(function, args, thisValue, local)
+            .invokeFunctionBody(function, args, thisValue, local, specialization)
     }
 
     private fun addListener(element: DomElement, type: String, callback: Any?) {
@@ -1308,13 +1306,13 @@ object BrowserScriptEngine {
             function: FunctionValue,
             args: List<Any?>,
             thisValue: Any?,
-            local: Environment
+            local: Environment,
+            specialization: FunctionSpecialization
         ): Any? {
             val body = function.body.trim()
             // Only a simple, side-effect-free return expression can tier up.
             // Evaluate it exactly once; unsupported expressions use the interpreter
             // through evaluateExpression's normal fallback path.
-            val specialization = function.activeSpecialization
             if (specialization.calls >= FUNCTION_HOT_THRESHOLD &&
                 !specialization.returnTypeChanged &&
                 body.startsWith("return ") && body.endsWith(";")) {
