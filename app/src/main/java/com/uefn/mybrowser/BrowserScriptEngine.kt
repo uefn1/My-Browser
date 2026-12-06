@@ -1539,6 +1539,44 @@ object BrowserScriptEngine {
             }
         }
 
+        private fun executeHotFor(conditionSource: String, updateSource: String, bodySource: String): Boolean? {
+            val body = bodySource.trim()
+            val incrementMatch = Regex("""^([A-Za-z_$][\\w$]*)\\s*\\+\\+$""").matchEntire(updateSource.trim())
+            val addMatch = Regex("""^([A-Za-z_$][\\w$]*)\\s*\\+=\\s*(.+)$""").matchEntire(updateSource.trim())
+            val variable = incrementMatch?.groupValues?.get(1) ?: addMatch?.groupValues?.get(1) ?: return null
+            if (environment.findOwner(variable) == null) return null
+            val key = "for|" + conditionSource.trim() + "|" + updateSource.trim() + "|" + body
+            val entry = hotLoops.getOrPut(key) { HotLoopEntry() }
+            entry.hits++
+            if (!entry.attempted && entry.hits >= 2) {
+                entry.attempted = true
+                val condition = compileNumericExpression(conditionSource)
+                val update = if (incrementMatch != null) null else compileNumericExpression(addMatch!!.groupValues[2])
+                if (condition != null && (incrementMatch != null || update != null)) {
+                    entry.program = LoopProgram(condition, variable, update, incrementMatch != null)
+                }
+            }
+            while (hotLoops.size > MAX_HOT_LOOPS) {
+                val iterator = hotLoops.entries.iterator()
+                if (!iterator.hasNext()) break
+                iterator.next()
+                iterator.remove()
+            }
+            val program = entry.program ?: return null
+            var guard = 0
+            while (truthy(executeNumericProgram(program.condition, environment))) {
+                check(++guard <= 10_000) { "Loop limit exceeded" }
+                try { runProgram(body, environment) }
+                catch (_: ContinueSignal) { }
+                catch (_: BreakSignal) { break }
+                val current = environment.get(program.variable)
+                val next = if (program.increment) number(current) + 1.0
+                    else binary(current, "+", executeNumericProgram(program.update!!, environment))
+                environment.set(program.variable, next)
+            }
+            return true
+        }
+
         private fun executeFor(header: String, body: String) {
             val operator = findForEachOperator(header)
             if (operator != null) {
@@ -1578,6 +1616,10 @@ object BrowserScriptEngine {
             val parts = splitForHeader(header)
             if (parts.size != 3) return
             runProgram(parts[0] + ";", environment)
+            if (parts[1].isNotBlank() && parts[2].isNotBlank()) {
+                val hot = executeHotFor(parts[1], parts[2], body)
+                if (hot != null) return
+            }
             var guard = 0
             while (parts[1].isBlank() || truthy(evaluateExpression(parts[1], environment))) {
                 check(++guard <= 10_000) { "Loop limit exceeded" }
