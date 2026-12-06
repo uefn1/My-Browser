@@ -1508,7 +1508,7 @@ object BrowserScriptEngine {
                     else -> Undefined
                 }
             }
-            return postfix()
+            return power()
         }
 
         private fun postfix(): Any? {
