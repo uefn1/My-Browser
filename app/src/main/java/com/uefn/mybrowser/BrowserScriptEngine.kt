@@ -845,14 +845,14 @@ object BrowserScriptEngine {
                 val c = header[index]
                 if (quote != '\u0000') {
                     if (escaped) escaped = false
-                    else if (c == '\\\\') escaped = true
+                    else if (c == '\\') escaped = true
                     else if (c == quote) quote = '\u0000'
                 } else when {
                     c == '"' || c == '\\'' -> quote = c
                     c == '(' || c == '[' || c == '{' -> depth++
                     c == ')' || c == ']' || c == '}' -> depth--
-                    depth == 0 && header.startsWith(" of ", index) -> return index to "of"
-                    depth == 0 && header.startsWith(" in ", index) -> return index to "in"
+                    depth == 0 && header.startsWith(" of ", index) -> return index + 1 to "of"
+                    depth == 0 && header.startsWith(" in ", index) -> return index + 1 to "in"
                 }
                 index++
             }
