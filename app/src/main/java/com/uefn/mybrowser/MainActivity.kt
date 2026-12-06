@@ -1,6 +1,7 @@
 package com.uefn.mybrowser
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
 import android.os.Bundle
@@ -33,6 +34,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.rgb(18,24,38)
         window.navigationBarColor = Color.BLACK
+        NetworkEngine.setUserAgent(getSharedPreferences("browser_settings",MODE_PRIVATE)
+            .getString("user_agent",NetworkEngine.getUserAgent()) ?: NetworkEngine.getUserAgent())
         val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(Color.WHITE) }
         val bar = LinearLayout(this).apply {
             orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
@@ -52,6 +55,7 @@ class MainActivity : Activity() {
         bar.addView(address,LinearLayout.LayoutParams(0,48,1f))
         bar.addView(makeButton("Go") { navigate(address.text.toString()) })
         bar.addView(makeButton("↻") { if(currentUrl.isNotBlank()) navigate(currentUrl,false) })
+        bar.addView(makeButton("UA") { showUserAgentSettings() })
         root.addView(bar)
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply { max=100; progress=0 }
         root.addView(progress,LinearLayout.LayoutParams(-1,3))
@@ -60,12 +64,56 @@ class MainActivity : Activity() {
             textSize=11f; setPadding(10,4,10,4); setTextColor(Color.DKGRAY)
         }
         root.addView(status)
-        scroll=ScrollView(this)
+        scroll=ScrollView(this).apply {
+            isFillViewport=true
+            isVerticalScrollBarEnabled=true
+            overScrollMode=ScrollView.OVER_SCROLL_IF_CONTENT_SCROLLS
+            clipToPadding=false
+        }
         pageView=EngineView(this)
-        scroll.addView(pageView)
+        scroll.addView(pageView,ScrollView.LayoutParams(-1,-2))
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         setContentView(root)
         navigate("https://example.com",false)
+    }
+
+    private fun showUserAgentSettings() {
+        val mobile="Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        val desktop="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        val choices=arrayOf("Android Chrome（モバイル）","Chrome（デスクトップ）","カスタム User-Agent")
+        AlertDialog.Builder(this)
+            .setTitle("User-Agent 設定")
+            .setItems(choices) { _, which ->
+                when(which) {
+                    0 -> saveUserAgent(mobile)
+                    1 -> saveUserAgent(desktop)
+                    else -> {
+                        val input=EditText(this).apply {
+                            setSingleLine(false)
+                            minLines=2
+                            setText(NetworkEngine.getUserAgent())
+                            setSelection(text.length)
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("カスタム User-Agent")
+                            .setView(input)
+                            .setNegativeButton("キャンセル",null)
+                            .setPositiveButton("保存") { _, _ ->
+                                val value=input.text.toString().trim()
+                                if(value.isNotEmpty()) saveUserAgent(value)
+                            }
+                            .show()
+                    }
+                }
+            }
+            .setNegativeButton("閉じる",null)
+            .show()
+    }
+
+    private fun saveUserAgent(value:String) {
+        NetworkEngine.setUserAgent(value)
+        getSharedPreferences("browser_settings",MODE_PRIVATE).edit().putString("user_agent",value).apply()
+        status.text="User-Agent を更新しました。次回のページ読み込みから適用されます"
     }
 
     private fun makeButton(label:String,action:()->Unit)=Button(this).apply {
