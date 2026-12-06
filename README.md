@@ -18,7 +18,7 @@ The native Canvas and Android text APIs are rendering primitives; they do not lo
 
 ## Current limitations
 
-This is an early independent browser engine, not a standards-compliant replacement for mature browsers. The HTML parser, CSS cascade/layout, DOM and Web APIs are intentionally partial. There is no standards-complete event loop, fetch/XHR, complete event model, CSS Grid/Flexbox, SVG, video/audio, service workers, HTTP/2 or HTTP/3 implementation. Basic asynchronous setTimeout/setInterval scheduling and cancellation are implemented, but browser task/microtask ordering is not. The in-house JavaScript interpreter supports a limited subset (variables, expressions, functions, conditions, arrays/objects and selected DOM access); it is not ECMAScript-complete and does not implement promises, modules, async/await or a full browser event loop. TLS cryptography and low-level socket behavior are provided by Android's platform libraries; they are not reimplemented.
+This is an early independent browser engine, not a standards-compliant replacement for mature browsers. The HTML parser, CSS cascade/layout, DOM and Web APIs are intentionally partial. There is no standards-complete event loop, fetch/XHR, complete event model, CSS Grid/Flexbox, SVG, video/audio, service workers, HTTP/2 or HTTP/3 implementation. Basic asynchronous setTimeout/setInterval scheduling and cancellation are implemented, but browser task/microtask ordering is not. The in-house JavaScript interpreter supports a limited subset (variables, expressions, functions, conditions, arrays/objects and selected DOM access). Repeated scripts reuse a bounded cache of tokenized compiler output to avoid repeated lexical analysis; this is an interpreter optimization, not native-code JIT compilation or V8. it is not ECMAScript-complete and does not implement promises, modules, async/await or a full browser event loop. TLS cryptography and low-level socket behavior are provided by Android's platform libraries; they are not reimplemented.
 
 ## Build, verification and releases
 
@@ -32,7 +32,7 @@ No claim is made that this engine is faster than every browser. Speed must be es
 
 ## Independent engine capabilities
 
-The browser uses its own lightweight HTML, CSS and JavaScript implementation. It is an evolving subset, not a full standards-compliant browser engine.
+The browser uses its own lightweight HTML, CSS and JavaScript implementation. It is an evolving subset, not a full standards-compliant browser engine. The JavaScript front end caches tokenized script output for reuse; there is currently no native machine-code JIT compiler.
 
 - CSS: nested screen-oriented `@media` blocks, common combinators, attribute selectors, structural pseudo-classes, specificity, inherited custom properties with `var()`, inline styles and `!important`.
 - JavaScript: variable declarations, functions and arrow callbacks, conditionals, classic and iterable loops, arithmetic and logical expressions, array/object spread literals, `Array.from`, `Object.assign`, common array/string methods, `Math`, `JSON`, and basic DOM selectors, mutation, `classList` and `style` access.
