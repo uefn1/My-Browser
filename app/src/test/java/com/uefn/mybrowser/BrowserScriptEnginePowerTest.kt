@@ -70,4 +70,19 @@ class BrowserScriptEnginePowerTest {
     fun includesHonorsNegativeFromIndex() {
         assertEquals("true", evaluateIntoBody("[1, 2, 1].includes(1, -1)"))
     }
+
+    @Test
+    fun arrayJoinUsesCommaWhenSeparatorIsOmitted() {
+        assertEquals("1,2", evaluateIntoBody("[1, 2].join()"))
+    }
+
+    @Test
+    fun arrayJoinUsesNullAsExplicitSeparator() {
+        assertEquals("1null2", evaluateIntoBody("[1, 2].join(null)"))
+    }
+
+    @Test
+    fun arrayJoinTreatsUndefinedSeparatorAsDefaultComma() {
+        assertEquals("1,2", evaluateIntoBody("[1, 2].join(undefined)"))
+    }
 }
