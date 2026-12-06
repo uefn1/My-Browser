@@ -41,14 +41,19 @@ object BrowserScriptEngine {
             return false
         }
     }
-    private class FunctionValue(val parameters: List<String>, val body: String, val closure: Environment) {
-        var callCount: Int = 0
-        var observedArgumentTypes: String? = null
+    private class FunctionSpecialization {
+        var calls: Int = 0
         var observedReturnType: String? = null
         var returnTypeChanged: Boolean = false
-        var numericCompilationAttempted: Boolean = false
-        var optimizedReturnExpression: String? = null
-        var optimizedReturnProgram: NumericProgram? = null
+        var compilationAttempted: Boolean = false
+        var expression: String? = null
+        var program: NumericProgram? = null
+    }
+    private class FunctionValue(val parameters: List<String>, val body: String, val closure: Environment) {
+        // A small polymorphic inline cache: each argument-type signature owns
+        // independent feedback and bytecode, preventing one signature poisoning another.
+        val specializations = object : LinkedHashMap<String, FunctionSpecialization>(8, 0.75f, true) {}
+        var activeSpecialization: FunctionSpecialization = FunctionSpecialization()
     }
     private class NativeFunction(val invoke: (List<Any?>) -> Any?)
     private class DocumentValue(val document: BrowserDocument)
@@ -1105,17 +1110,21 @@ object BrowserScriptEngine {
 
     private fun invokeUserFunction(function: FunctionValue, args: List<Any?>, thisValue: Any? = Undefined): Any? {
         val signature = args.joinToString("|") { typeOf(it) }
-        if (function.observedArgumentTypes != signature) {
-            function.observedArgumentTypes = signature
-            function.callCount = 0
-            function.observedReturnType = null
-            function.returnTypeChanged = false
+        val specialization = function.specializations.getOrPut(signature) { FunctionSpecialization() }
+        specialization.calls++
+        function.activeSpecialization = specialization
+        // Bound per-function feedback memory; the currently selected entry remains
+        // reachable through activeSpecialization even if it is the eldest entry.
+        while (function.specializations.size > 8) {
+            val iterator = function.specializations.entries.iterator()
+            if (!iterator.hasNext()) break
+            iterator.next()
+            iterator.remove()
         }
-        function.callCount++
         val local = Environment(function.closure)
         local.values["this"] = thisValue
         function.parameters.forEachIndexed { index, name ->
-            local.values[name] = args.getOrNull(index) ?: Undefined
+            local.values[name] = if (index in args.indices) args[index] else Undefined
         }
 
         return Parser(emptyList(), function.closure)
@@ -1305,32 +1314,30 @@ object BrowserScriptEngine {
             // Only a simple, side-effect-free return expression can tier up.
             // Evaluate it exactly once; unsupported expressions use the interpreter
             // through evaluateExpression's normal fallback path.
-            if (function.callCount >= FUNCTION_HOT_THRESHOLD &&
-                !function.returnTypeChanged &&
+            val specialization = function.activeSpecialization
+            if (specialization.calls >= FUNCTION_HOT_THRESHOLD &&
+                !specialization.returnTypeChanged &&
                 body.startsWith("return ") && body.endsWith(";")) {
                 val expression = body.removePrefix("return ").dropLast(1).trim()
-                // Compile a stable, side-effect-free numeric return expression once per
-                // function. The VM's environment guards are refreshed for each call,
-                // because every invocation receives a fresh local parameter environment.
-                if (!function.numericCompilationAttempted) {
-                    function.numericCompilationAttempted = true
-                    function.optimizedReturnExpression = expression
-                    function.optimizedReturnProgram = compileNumericExpression(expression, function.parameters)
+                // Compile independently for each observed argument-type signature.
+                // Lexical guards are refreshed against the current call frame.
+                if (!specialization.compilationAttempted) {
+                    specialization.compilationAttempted = true
+                    specialization.expression = expression
+                    specialization.program = compileNumericExpression(expression, function.parameters)
                 }
-                val program = function.optimizedReturnProgram
-                    .takeIf { function.optimizedReturnExpression == expression }
+                val program = specialization.program
+                    .takeIf { specialization.expression == expression }
                 val compiledResult = program?.let { executeNumericProgram(it, local, args) }
-                // A failed guard (for example, a non-numeric captured variable) deopts
-                // to the ordinary expression evaluator without changing JS semantics.
+                // Unsupported syntax and failed guards use the interpreter unchanged.
                 val result = compiledResult ?: evaluateExpression(expression, local)
                 val resultType = typeOf(result)
-                val previousType = function.observedReturnType
+                val previousType = specialization.observedReturnType
                 if (previousType == null) {
-                    function.observedReturnType = resultType
+                    specialization.observedReturnType = resultType
                 } else if (previousType != resultType) {
-                    // Type feedback invalidation: stop using the specialized tier
-                    // for this argument signature and continue in the interpreter.
-                    function.returnTypeChanged = true
+                    // Invalidate only this argument signature; other cached signatures survive.
+                    specialization.returnTypeChanged = true
                 }
                 return result
             }
