@@ -85,8 +85,17 @@ object BrowserScriptEngine {
         }
     }
 
+    // Any new lexical binding can invalidate a cached owner by introducing shadowing.
+    // Value overwrites do not change this epoch, so hot lexical loads stay on the fast path.
+    @Volatile private var environmentStructureVersion: Long = 0L
+    private inner class EnvironmentBindingMap : LinkedHashMap<String, Any?>() {
+        override fun put(key: String, value: Any?): Any? {
+            if (!containsKey(key)) environmentStructureVersion++
+            return super.put(key, value)
+        }
+    }
     private class Environment(val parent: Environment? = null) {
-        val values = linkedMapOf<String, Any?>()
+        val values = EnvironmentBindingMap()
         fun get(name: String): Any? {
             if (values.containsKey(name)) return values[name]
             if (parent != null) return parent.get(name)
@@ -527,7 +536,8 @@ object BrowserScriptEngine {
         val operand: Double = 0.0,
         val name: String = "",
         val value: Any? = null,
-        var cachedEnvironment: Environment? = null
+        var cachedEnvironment: Environment? = null,
+        var cachedEnvironmentVersion: Long = -1L
     )
     private fun optimizeNumericIr(ir: MutableList<NumericIrInstruction>) {
         // Reuse the conservative constant-folding rules at the IR level, before VM lowering.
@@ -764,11 +774,15 @@ object BrowserScriptEngine {
                         stack[size++] = if (index in arguments.indices) arguments[index] else Undefined
                     }
                     9 -> {
-                        // Guard the lexical owner, but retain the actual JS value for tagged operations.
+                        // A stable structure epoch proves that no intervening scope gained a
+                        // shadowing binding. This removes the parent-chain walk from hot loads.
+                        val version = environmentStructureVersion
                         var owner = instruction.cachedEnvironment
-                        if (owner == null || !environment.isVisibleOwner(instruction.name, owner)) {
+                        if (owner == null || instruction.cachedEnvironmentVersion != version ||
+                            !environment.isVisibleOwner(instruction.name, owner)) {
                             owner = environment.findOwner(instruction.name) ?: return null
                             instruction.cachedEnvironment = owner
+                            instruction.cachedEnvironmentVersion = environmentStructureVersion
                         }
                         stack[size++] = owner.values[instruction.name]
                     }
