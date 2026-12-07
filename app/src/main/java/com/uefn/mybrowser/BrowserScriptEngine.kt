@@ -60,7 +60,14 @@ object BrowserScriptEngine {
         val variable: String,
         val update: NumericProgram?,
         val step: Double,
-        val updateOperator: String?
+        val updateOperator: String?,
+        val body: LoopBodyProgram? = null
+    )
+    private data class LoopBodyProgram(
+        val variable: String,
+        val expression: NumericProgram?,
+        val step: Double,
+        val operator: String?
     )
     private data class LoopUpdateSource(
         val variable: String,
@@ -77,11 +84,35 @@ object BrowserScriptEngine {
         return LoopUpdateSource(compound.groupValues[1], compound.groupValues[3], 0.0,
             if (compound.groupValues[2] == "+=") "+" else "-")
     }
-    private fun compileLoopProgram(conditionSource: String, update: LoopUpdateSource): LoopProgram? {
+    private fun compileLoopBody(source: String): LoopBodyProgram? {
+        val text = source.trim().removePrefix("{").removeSuffix("}").trim().removeSuffix(";").trim()
+        val update = parseLoopUpdate(text)
+        if (update != null) {
+            if (update.expression == null) return LoopBodyProgram(update.variable, null, update.step, null)
+            val expression = compileNumericExpression(update.expression) ?: return null
+            return LoopBodyProgram(update.variable, expression, 0.0, update.operator)
+        }
+        val assignment = Regex("""^([A-Za-z_$][\w$]*)\s*(=|\+=|-=|\*=|/=|%=)\s*(.+)$""").matchEntire(text)
+            ?: return null
+        val expression = compileNumericExpression(assignment.groupValues[3]) ?: return null
+        val operator = when (assignment.groupValues[2]) { "=" -> "="; "+=" -> "+"; "-=" -> "-"; "*=" -> "*"; "/=" -> "/"; else -> "%" }
+        return LoopBodyProgram(assignment.groupValues[1], expression, 0.0, operator)
+    }
+    private fun compileLoopProgram(conditionSource: String, update: LoopUpdateSource, bodySource: String? = null): LoopProgram? {
         val condition = compileNumericExpression(conditionSource) ?: return null
         val expression = update.expression?.let { compileNumericExpression(it) }
         if (update.expression != null && expression == null) return null
-        return LoopProgram(condition, update.variable, expression, update.step, update.operator)
+        val body = bodySource?.let { compileLoopBody(it) }
+        return LoopProgram(condition, update.variable, expression, update.step, update.operator, body)
+    }
+    private fun executeLoopBody(body: LoopBodyProgram, environment: Environment) {
+        val current = environment.get(body.variable)
+        val next = when {
+            body.expression == null -> number(current) + body.step
+            body.operator == "=" -> executeNumericProgram(body.expression, environment)
+            else -> binary(current, body.operator!!, executeNumericProgram(body.expression, environment))
+        }
+        environment.set(body.variable, next)
     }
     private fun applyLoopUpdate(program: LoopProgram, environment: Environment) {
         val current = environment.get(program.variable)
@@ -1596,7 +1627,7 @@ object BrowserScriptEngine {
             entry.hits++
             if (!entry.attempted && entry.hits >= 2) {
                 entry.attempted = true
-                entry.program = compileLoopProgram(conditionSource, update)
+                entry.program = compileLoopProgram(conditionSource, update, body)
             }
             while (hotLoops.size > MAX_HOT_LOOPS) {
                 val iterator = hotLoops.entries.iterator()
@@ -1608,8 +1639,11 @@ object BrowserScriptEngine {
             var guard = 0
             while (truthy(executeNumericProgram(program.condition, environment))) {
                 check(++guard <= 10_000) { "Loop limit exceeded" }
-                try { runProgram(body, environment) }
-                catch (_: ContinueSignal) { }
+                try {
+                    val compiledBody = program.body
+                    if (compiledBody != null) executeLoopBody(compiledBody, environment)
+                    else runProgram(body, environment)
+                } catch (_: ContinueSignal) { }
                 catch (_: BreakSignal) { break }
                 applyLoopUpdate(program, environment)
             }
