@@ -381,7 +381,7 @@ class BrowserScriptEnginePowerTest {
     fun repeatedForLoopCompilesNestedWhileLoopBytecode() {
         assertEquals(
             "6.0",
-            executeIntoBody("var total = 0; for (var i = 0; i < 3; i++) { var j = 0; while (j < 2) { total += i; j++; } } total = 0; for (var i = 0; i < 3; i++) { var j = 0; while (j < 2) { total += i; j++; } } document.body.textContent = total;")
+            executeIntoBody("var total = 0; var j = 0; for (var i = 0; i < 3; i++) { j = 0; while (j < 2) { total += i; j++; } } total = 0; for (var i = 0; i < 3; i++) { j = 0; while (j < 2) { total += i; j++; } } document.body.textContent = total;")
         )
     }
 
@@ -389,7 +389,7 @@ class BrowserScriptEnginePowerTest {
     fun nestedLoopBreakDoesNotExitOuterCompiledLoop() {
         assertEquals(
             "3.0",
-            executeIntoBody("var total = 0; for (var i = 0; i < 3; i++) { var j = 0; while (j < 3) { if (j === 1) { break; } total += i; j++; } } total = 0; for (var i = 0; i < 3; i++) { var j = 0; while (j < 3) { if (j === 1) { break; } total += i; j++; } } document.body.textContent = total;")
+            executeIntoBody("var total = 0; var j = 0; for (var i = 0; i < 3; i++) { j = 0; while (j < 3) { if (j === 1) { break; } total += i; j++; } } total = 0; for (var i = 0; i < 3; i++) { j = 0; while (j < 3) { if (j === 1) { break; } total += i; j++; } } document.body.textContent = total;")
         )
     }
 
