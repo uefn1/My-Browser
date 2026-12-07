@@ -423,6 +423,7 @@ object BrowserScriptEngine {
     // Tier up only side-effect-free while loops with a single local increment/update.
     // All other loop bodies retain the full interpreter path.
     private fun runHotNumericLoop(conditionSource: String, bodySource: String, environment: Environment): Boolean? {
+        val body = bodySource.trim()
         val updateSource = parseLoopUpdate(body) ?: return null
         if (environment.findOwner(updateSource.variable) == null) return null
         val key = conditionSource.trim() + "|" + body
