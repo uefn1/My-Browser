@@ -3,6 +3,7 @@ package com.uefn.mybrowser
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.WeakHashMap
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -416,7 +417,9 @@ object BrowserScriptEngine {
     private class ClassListValue(val element: DomElement)
     private class Reference(val name: String)
     private class PropertyReference(val target: Any?, val name: String, val site: Int)
-    private data class PropertyCacheEntry(val receiver: Map<*, *>, val name: String)
+    // Hidden-class metadata: objects with the same ordered property layout share a shape.
+    private data class HiddenClassShape(val id: Int, val keys: List<String>, val offsets: Map<String, Int>)
+    private data class PropertyCacheEntry(val shapeId: Int, val name: String, val offset: Int)
     private class PropertyInlineCache {
         val entries = mutableListOf<PropertyCacheEntry>()
         var megamorphic = false
@@ -1736,6 +1739,9 @@ object BrowserScriptEngine {
 
     private class Parser(private val tokens: List<Token>, private val environment: Environment) {
         private val propertyCaches = HashMap<Int, PropertyInlineCache>()
+        private val objectShapes = IdentityHashMap<Map<*, *>, HiddenClassShape>()
+        private val internedShapes = HashMap<List<String>, HiddenClassShape>()
+        private var nextShapeId = 1
         // Call-site-local polymorphic inline caches persist while this script's
         // Parser executes (including repeated calls inside loops).
         private val callSiteCaches = HashMap<Int, CallSiteInlineCache>()
@@ -2199,16 +2205,33 @@ object BrowserScriptEngine {
         // and optimized return tiers remain active.
         fun evaluateExpressionForBytecode(): Any? = resolve(expression())
 
-        // Map-property PIC: cache receiver identity and key, never the value.
-        // This preserves writes and additions while avoiding generic property dispatch.
+        // Intern object layouts into hidden-class-like shapes. A changed key layout
+        // transitions the object to another shape; values are not part of the shape.
+        private fun shapeFor(target: Map<*, *>): HiddenClassShape {
+            val keys = target.keys.mapNotNull { it as? String }
+            val current = objectShapes[target]
+            if (current != null && current.keys == keys) return current
+            val shape = internedShapes.getOrPut(keys) {
+                HiddenClassShape(nextShapeId++, keys, keys.withIndex().associate { it.value to it.index })
+            }
+            objectShapes[target] = shape
+            return shape
+        }
+
+        // Shape-based polymorphic inline cache. Different objects with the same ordered
+        // property layout share a guard. The Map-backed object model still performs
+        // the final keyed load; a later slot-backed object representation can use offset.
         private fun getPropertyAtSite(target: Any?, name: String, site: Int): Any? {
             if (target !is Map<*, *>) return getProperty(target, name)
+            val shape = shapeFor(target)
+            val offset = shape.offsets[name] ?: return Undefined
             val cache = propertyCaches.getOrPut(site) { PropertyInlineCache() }
-            if (cache.megamorphic) return if (target.containsKey(name)) target[name] else Undefined
-            val hit = cache.entries.any { it.receiver === target && it.name == name }
-            if (!hit) {
-                if (cache.entries.size < 4) cache.entries += PropertyCacheEntry(target, name)
-                else { cache.entries.clear(); cache.megamorphic = true }
+            if (!cache.megamorphic) {
+                val hit = cache.entries.any { it.shapeId == shape.id && it.name == name && it.offset == offset }
+                if (!hit) {
+                    if (cache.entries.size < 4) cache.entries += PropertyCacheEntry(shape.id, name, offset)
+                    else { cache.entries.clear(); cache.megamorphic = true }
+                }
             }
             return if (target.containsKey(name)) target[name] else Undefined
         }

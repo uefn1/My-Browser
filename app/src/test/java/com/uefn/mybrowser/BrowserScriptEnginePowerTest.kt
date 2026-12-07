@@ -483,4 +483,12 @@ class BrowserScriptEnginePowerTest {
         )
     }
 
+    @Test
+    fun hiddenClassShapeTransitionsAfterAddingObjectProperties() {
+        assertEquals(
+            "9.0",
+            executeIntoBody("let item = {x: 1}; let total = 0; for (let i = 2; i <= 4; i++) { item.y = i; total += item.y; } document.body.textContent = String(total);")
+        )
+    }
+
 }
