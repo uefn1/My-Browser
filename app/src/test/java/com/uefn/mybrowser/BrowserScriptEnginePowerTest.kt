@@ -410,4 +410,21 @@ class BrowserScriptEnginePowerTest {
     }
 
 
+    @Test
+    fun repeatedForLoopCompilesNestedDoWhileLoopBytecode() {
+        assertEquals(
+            "6.0",
+            executeIntoBody("var total = 0; var j = 0; for (var i = 0; i < 3; i++) { j = 0; do { total += i; j++; } while (j < 2); } total = 0; for (var i = 0; i < 3; i++) { j = 0; do { total += i; j++; } while (j < 2); } document.body.textContent = total;")
+        )
+    }
+
+    @Test
+    fun nestedDoWhileBreakDoesNotExitOuterCompiledLoop() {
+        assertEquals(
+            "3.0",
+            executeIntoBody("var total = 0; var j = 0; for (var i = 0; i < 3; i++) { j = 0; do { if (j === 1) { break; } total += i; j++; } while (j < 3); } total = 0; for (var i = 0; i < 3; i++) { j = 0; do { if (j === 1) { break; } total += i; j++; } while (j < 3); } document.body.textContent = total;")
+        )
+    }
+
+
 }
