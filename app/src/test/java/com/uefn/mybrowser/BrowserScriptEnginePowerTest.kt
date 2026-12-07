@@ -95,6 +95,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun repeatedHotLoopCompilesAssignmentsThatCallSpecializedFunctions() {
+        assertEquals(
+            "16.0",
+            executeIntoBody("function square(x) { return x * x; } var i = 0; var result = 0; while (i < 5) { result = square(i); i++; } i = 0; result = 0; while (i < 5) { result = square(i); i++; } document.body.textContent = result;")
+        )
+    }
+
+    @Test
     fun numericFunctionFallsBackWhenArgumentTypeChanges() {
         assertEquals("6.0", executeIntoBody("function twice(x) { return x * 2; } twice(2); twice(3); document.body.textContent = twice('3');"))
     }
