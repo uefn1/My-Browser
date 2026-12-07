@@ -393,4 +393,21 @@ class BrowserScriptEnginePowerTest {
         )
     }
 
+    @Test
+    fun repeatedForLoopCompilesNestedForLoopBytecode() {
+        assertEquals(
+            "18.0",
+            executeIntoBody("var total = 0; for (var i = 0; i < 3; i++) { for (var j = 0; j < 2; j++) { total += i + j; } } total = 0; for (var i = 0; i < 3; i++) { for (var j = 0; j < 2; j++) { total += i + j; } } document.body.textContent = total;")
+        )
+    }
+
+    @Test
+    fun nestedForLoopContinueAndBreakStayInsideInnerLoop() {
+        assertEquals(
+            "6.0",
+            executeIntoBody("var total = 0; for (var i = 0; i < 3; i++) { for (var j = 0; j < 4; j++) { if (j === 1) { continue; } if (j === 3) { break; } total += i; } } total = 0; for (var i = 0; i < 3; i++) { for (var j = 0; j < 4; j++) { if (j === 1) { continue; } if (j === 3) { break; } total += i; } } document.body.textContent = total;")
+        )
+    }
+
+
 }
