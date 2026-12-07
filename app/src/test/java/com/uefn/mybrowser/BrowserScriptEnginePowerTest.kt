@@ -324,7 +324,7 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun repeatedForLoopCompilesNestedIfElseWithJumpBytecode() {
         assertEquals(
-            "24.0:6.0",
+            "19.0:6.0",
             executeIntoBody("var total = 0; for (var i = 0; i < 6; i++) { if (i % 2 === 0) { if (i < 3) { total += 2; } else { total += 6; } } else { total += 3; } } total = 0; for (var i = 0; i < 6; i++) { if (i % 2 === 0) { if (i < 3) { total += 2; } else { total += 6; } } else { total += 3; } } document.body.textContent = total + ':' + 6;")
         )
     }
