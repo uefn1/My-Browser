@@ -21,13 +21,32 @@ object BrowserScriptEngine {
     // Ordered JS object map with a structural version. Replacing an existing value
     // leaves the shape intact; adding/removing a key invalidates cached shape metadata.
     private class ShapeTrackedMap<K, V> : LinkedHashMap<K, V>() {
+        private val slotKeys = mutableListOf<K>()
+        private val slots = mutableListOf<V>()
+        private val slotOffsets = HashMap<K, Int>()
         var shapeVersion: Int = 0
             private set
 
+        fun keysInSlotOrder(): List<K> = slotKeys
+        fun getSlot(offset: Int): V? = slots.getOrNull(offset)
+
+        override fun get(key: K): V? {
+            val offset = slotOffsets[key] ?: return null
+            return slots.getOrNull(offset)
+        }
+
         override fun put(key: K, value: V): V? {
-            val existed = containsKey(key)
-            val previous = super.put(key, value)
-            if (!existed) shapeVersion++
+            val offset = slotOffsets[key]
+            val previous = if (offset != null) slots[offset] else null
+            super.put(key, value)
+            if (offset == null) {
+                slotOffsets[key] = slots.size
+                slotKeys += key
+                slots += value
+                shapeVersion++
+            } else {
+                slots[offset] = value
+            }
             return previous
         }
 
@@ -36,8 +55,13 @@ object BrowserScriptEngine {
         }
 
         override fun remove(key: K): V? {
-            if (!containsKey(key)) return null
-            val previous = super.remove(key)
+            val offset = slotOffsets[key] ?: return null
+            val previous = slots[offset]
+            super.remove(key)
+            slotKeys.removeAt(offset)
+            slots.removeAt(offset)
+            slotOffsets.clear()
+            slotKeys.forEachIndexed { index, slotKey -> slotOffsets[slotKey] = index }
             shapeVersion++
             return previous
         }
@@ -45,6 +69,9 @@ object BrowserScriptEngine {
         override fun clear() {
             if (isNotEmpty()) {
                 super.clear()
+                slotKeys.clear()
+                slots.clear()
+                slotOffsets.clear()
                 shapeVersion++
             }
         }
@@ -2246,7 +2273,7 @@ object BrowserScriptEngine {
             if (target is ShapeTrackedMap<*, *>) {
                 val version = target.shapeVersion
                 if (current != null && objectShapeVersions[target] == version) return current
-                val keys = target.keys.mapNotNull { it as? String }
+                val keys = if (target is ShapeTrackedMap<*, *>) target.keysInSlotOrder().mapNotNull { it as? String } else target.keys.mapNotNull { it as? String }
                 val shape = internedShapes.getOrPut(keys) {
                     HiddenClassShape(nextShapeId++, keys, keys.withIndex().associate { it.value to it.index })
                 }
@@ -2277,6 +2304,13 @@ object BrowserScriptEngine {
                     if (cache.entries.size < 4) cache.entries += PropertyCacheEntry(shape.id, name, offset)
                     else { cache.entries.clear(); cache.megamorphic = true }
                 }
+            }
+            // A shape guard makes the cached offset safe for slot-backed objects.
+            // This avoids hashing/string key lookup on the hot property-read path.
+            if (target is ShapeTrackedMap<*, *>) {
+                val cached = cache.entries.any { it.shapeId == shape.id && it.name == name && it.offset == offset }
+                return if (cached) target.getSlot(offset) ?: if (target.containsKey(name)) target[name] else Undefined
+                else if (target.containsKey(name)) target[name] else Undefined
             }
             return if (target.containsKey(name)) target[name] else Undefined
         }
