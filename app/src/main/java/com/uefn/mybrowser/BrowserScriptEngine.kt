@@ -1763,7 +1763,7 @@ object BrowserScriptEngine {
                 !specialization.returnTypeChanged && specialization.branchProgram == null) {
                 // Compile up to eight parameter/constant-only return arms. The
                 // fallback interpreter remains authoritative for unsupported syntax.
-                val chain = Regex("""^if\\s*\\(([^()]*)\\)\\s*return\\s+([^;]+);((?:\\s*else\\s+if\\s*\\([^()]*\\)\\s*return\\s+[^;]+;){0,7})\\s*else\\s+return\\s+([^;]+);$""")
+                val chain = Regex("""^if\s*\(([^()]*)\)\s*return\s+([^;]+);((?:\s*else\s+if\s*\([^()]*\)\s*return\s+[^;]+;){0,7})\s*else\s+return\s+([^;]+);$""")
                     .matchEntire(body)
                 if (chain != null) {
                     val arms = mutableListOf<BranchArm>()
@@ -1771,7 +1771,7 @@ object BrowserScriptEngine {
                     val firstResult = compileNumericExpression(chain.groupValues[2], function.parameters)
                     if (firstCondition != null && firstResult != null) {
                         arms += BranchArm(firstCondition, firstResult)
-                        val additional = Regex("""else\\s+if\\s*\\(([^()]*)\\)\\s*return\\s+([^;]+);""")
+                        val additional = Regex("""else\s+if\s*\(([^()]*)\)\s*return\s+([^;]+);""")
                         var valid = true
                         for (armMatch in additional.findAll(chain.groupValues[3])) {
                             val condition = compileNumericExpression(armMatch.groupValues[1], function.parameters)
