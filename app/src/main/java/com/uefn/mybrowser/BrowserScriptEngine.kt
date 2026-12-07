@@ -1530,6 +1530,34 @@ object BrowserScriptEngine {
             if (!specialization.returnTypeChanged) return result
             specialization.program = null
         }
+        // Branch-specialized return functions can use the same frame-free path
+        // when every condition and arm depends only on formal parameters/constants.
+        // Any lexical load (including captured variables and the receiver) forces
+        // the normal call-frame path so closure lookup and receiver semantics stay intact.
+        val parameterOnlyBranch = specialization.branchProgram?.takeIf { branch ->
+            !specialization.returnTypeChanged &&
+                branch.arms.all { arm ->
+                    arm.condition.instructions.none { it.opcode == 9 } &&
+                        arm.result.instructions.none { it.opcode == 9 }
+                } &&
+                branch.fallback.instructions.none { it.opcode == 9 }
+        }
+        if (parameterOnlyBranch != null) {
+            var selected = parameterOnlyBranch.fallback
+            for (arm in parameterOnlyBranch.arms) {
+                if (truthy(executeNumericProgram(arm.condition, function.closure, args))) {
+                    selected = arm.result
+                    break
+                }
+            }
+            val result = executeNumericProgram(selected, function.closure, args)
+            val resultType = typeOf(result)
+            val previousType = specialization.observedReturnType
+            if (previousType == null) specialization.observedReturnType = resultType
+            else if (previousType != resultType) specialization.returnTypeChanged = true
+            if (!specialization.returnTypeChanged) return result
+            specialization.branchProgram = null
+        }
 
         val local = Environment(function.closure)
         local.values["this"] = thisValue
