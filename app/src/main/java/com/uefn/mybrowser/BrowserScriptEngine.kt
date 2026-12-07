@@ -1761,31 +1761,30 @@ object BrowserScriptEngine {
             // and result is a separate bytecode region; unselected arms never execute.
             if (specialization.calls >= FUNCTION_HOT_THRESHOLD &&
                 !specialization.returnTypeChanged && specialization.branchProgram == null) {
-                val match = Regex("""^if\s*\(([^()]*)\)\s*return\s+([^;]+);\s*else\s*if\s*\(([^()]*)\)\s*return\s+([^;]+);\s*else\s*return\s+([^;]+);$""")
+                // Compile up to eight parameter/constant-only return arms. The
+                // fallback interpreter remains authoritative for unsupported syntax.
+                val chain = Regex("""^if\\s*\\(([^()]*)\\)\\s*return\\s+([^;]+);((?:\\s*else\\s+if\\s*\\([^()]*\\)\\s*return\\s+[^;]+;){0,7})\\s*else\\s+return\\s+([^;]+);$""")
                     .matchEntire(body)
-                if (match != null) {
-                    val firstCondition = compileNumericExpression(match.groupValues[1], function.parameters)
-                    val firstResult = compileNumericExpression(match.groupValues[2], function.parameters)
-                    val secondCondition = compileNumericExpression(match.groupValues[3], function.parameters)
-                    val secondResult = compileNumericExpression(match.groupValues[4], function.parameters)
-                    val fallback = compileNumericExpression(match.groupValues[5], function.parameters)
-                    if (firstCondition != null && firstResult != null &&
-                        secondCondition != null && secondResult != null && fallback != null) {
-                        specialization.branchProgram = BranchProgram(
-                            listOf(BranchArm(firstCondition, firstResult), BranchArm(secondCondition, secondResult)),
-                            fallback
-                        )
-                    }
-                }
-                if (specialization.branchProgram == null) {
-                    val simple = Regex("""^if\s*\(([^()]*)\)\s*return\s+([^;]+);\s*else\s*return\s+([^;]+);$""")
-                        .matchEntire(body)
-                    if (simple != null) {
-                        val condition = compileNumericExpression(simple.groupValues[1], function.parameters)
-                        val whenTrue = compileNumericExpression(simple.groupValues[2], function.parameters)
-                        val whenFalse = compileNumericExpression(simple.groupValues[3], function.parameters)
-                        if (condition != null && whenTrue != null && whenFalse != null) {
-                            specialization.branchProgram = BranchProgram(listOf(BranchArm(condition, whenTrue)), whenFalse)
+                if (chain != null) {
+                    val arms = mutableListOf<BranchArm>()
+                    val firstCondition = compileNumericExpression(chain.groupValues[1], function.parameters)
+                    val firstResult = compileNumericExpression(chain.groupValues[2], function.parameters)
+                    if (firstCondition != null && firstResult != null) {
+                        arms += BranchArm(firstCondition, firstResult)
+                        val additional = Regex("""else\\s+if\\s*\\(([^()]*)\\)\\s*return\\s+([^;]+);""")
+                        var valid = true
+                        for (armMatch in additional.findAll(chain.groupValues[3])) {
+                            val condition = compileNumericExpression(armMatch.groupValues[1], function.parameters)
+                            val result = compileNumericExpression(armMatch.groupValues[2], function.parameters)
+                            if (condition == null || result == null) {
+                                valid = false
+                                break
+                            }
+                            arms += BranchArm(condition, result)
+                        }
+                        val fallback = compileNumericExpression(chain.groupValues[4], function.parameters)
+                        if (valid && fallback != null && arms.size in 1..8) {
+                            specialization.branchProgram = BranchProgram(arms, fallback)
                         }
                     }
                 }
