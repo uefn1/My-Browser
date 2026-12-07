@@ -30,6 +30,14 @@ object BrowserScriptEngine {
         fun keysInSlotOrder(): List<K> = slotKeys
         fun getSlot(offset: Int): V? = slots.getOrNull(offset)
 
+        fun setSlot(offset: Int, value: V): Boolean {
+            if (offset !in slots.indices) return false
+            val key = slotKeys[offset]
+            super.put(key, value)
+            slots[offset] = value
+            return true
+        }
+
         override fun get(key: K): V? {
             val offset = slotOffsets[key] ?: return null
             return slots.getOrNull(offset)
@@ -2315,6 +2323,40 @@ object BrowserScriptEngine {
             return if (target.containsKey(name)) target[name] else Undefined
         }
 
+        // Shape-guarded writes use the cached slot only for an existing property.
+        // Adding a property deliberately goes through the generic path so the map
+        // can transition to a new shape and invalidate old offset assumptions.
+        private fun setPropertyAtSite(target: Any?, name: String, value: Any?, site: Int) {
+            if (target !is ShapeTrackedMap<*, *>) {
+                setProperty(target, name, value)
+                return
+            }
+            val shape = shapeFor(target)
+            val offset = shape.offsets[name]
+            if (offset == null) {
+                setProperty(target, name, value)
+                return
+            }
+            val cache = propertyCaches.getOrPut(site) { PropertyInlineCache() }
+            if (cache.megamorphic) {
+                setProperty(target, name, value)
+                return
+            }
+            val hit = cache.entries.any { it.shapeId == shape.id && it.name == name && it.offset == offset }
+            if (!hit) {
+                if (cache.entries.size < 4) cache.entries += PropertyCacheEntry(shape.id, name, offset)
+                else {
+                    cache.entries.clear()
+                    cache.megamorphic = true
+                    setProperty(target, name, value)
+                    return
+                }
+            }
+            @Suppress("UNCHECKED_CAST")
+            val slotMap = target as ShapeTrackedMap<String, Any?>
+            if (!slotMap.setSlot(offset, value)) setProperty(target, name, value)
+        }
+
         private fun resolve(value: Any?): Any? {
             if (!evaluating) return Undefined
             return when (value) {
@@ -2335,7 +2377,7 @@ object BrowserScriptEngine {
                     val value = if (operator == "=") right else binary(resolve(left), operator.dropLast(1), right)
                     when (left) {
                         is Reference -> environment.set(left.name, value)
-                        is PropertyReference -> setProperty(left.target, left.name, value)
+                        is PropertyReference -> setPropertyAtSite(left.target, left.name, value, left.site)
                     }
                     return value
                 }
@@ -2500,7 +2542,7 @@ object BrowserScriptEngine {
             val next = number(old) + delta
             when (reference) {
                 is Reference -> environment.set(reference.name, next)
-                is PropertyReference -> setProperty(reference.target, reference.name, next)
+                is PropertyReference -> setPropertyAtSite(reference.target, reference.name, next, reference.site)
             }
             return if (prefix) next else old
         }

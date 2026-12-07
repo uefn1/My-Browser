@@ -507,4 +507,12 @@ class BrowserScriptEnginePowerTest {
         )
     }
 
+    @Test
+    fun shapeGuardedPropertyWritesUpdateSharedSlotsAndPreserveShape() {
+        assertEquals(
+            "16.0:7.0:9.0",
+            executeIntoBody("let a = {x: 1, y: 2}; let b = {x: 3, y: 4}; let current = a; for (let i = 0; i < 6; i++) { current = i % 2 === 0 ? a : b; current.x = i + 10; } document.body.textContent = String(a.x + b.x) + ':' + a.y + ':' + b.y;")
+        )
+    }
+
 }
