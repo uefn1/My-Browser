@@ -816,7 +816,9 @@ object BrowserScriptEngine {
                     operands[index] = argumentIndex
                     maxArgumentIndex = maxOf(maxArgumentIndex, argumentIndex)
                 }
-                1, 2, 3, 4, 5 -> {
+                1, 2, 3, 4, 5, 6, 7 -> {
+                    // Remainder and exponentiation are emitted as bounded AAPCS64
+                    // helper calls by the native backend.
                     opcodes[index] = instruction.opcode
                     if (instruction.opcode == 1 && index == 0) return null
                 }
