@@ -105,7 +105,7 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun hotParameterOnlyFunctionRunsWithoutLexicalFrameAndPreservesArguments() {
         assertEquals(
-            "86.0:100.0",
+            "86.0:114.0",
             executeIntoBody("function calculate(x) { return ((x + 1) * (x + 2)) + ((x + 3) * (x + 4)); } calculate(1); calculate(2); calculate(3); document.body.textContent = calculate(4) + ':' + calculate(5);")
         )
     }
