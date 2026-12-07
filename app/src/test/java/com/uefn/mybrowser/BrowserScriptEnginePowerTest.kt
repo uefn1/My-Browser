@@ -367,4 +367,13 @@ class BrowserScriptEnginePowerTest {
         )
     }
 
+
+    @Test
+    fun repeatedForLoopOptimizesNestedConditionalJumpChains() {
+        assertEquals(
+            "29.0",
+            executeIntoBody("var total = 0; for (var i = 0; i < 10; i++) { if (i < 3) { if (i === 1) { total += 10; } else { total += 1; } } else { if (i < 7) { total += 2; } else { total += 3; } } } total = 0; for (var i = 0; i < 10; i++) { if (i < 3) { if (i === 1) { total += 10; } else { total += 1; } } else { if (i < 7) { total += 2; } else { total += 3; } } } document.body.textContent = total;")
+        )
+    }
+
 }
