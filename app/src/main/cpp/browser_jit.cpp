@@ -56,6 +56,15 @@ uint32_t ucvtfDFromW(unsigned rd, unsigned rn) {
     return 0x1E230000u | ((rn & 31u) << 5) | (rd & 31u);
 }
 
+void emitMovAddress(std::vector<uint32_t>& words, unsigned rd, uintptr_t address) {
+    // MOVZ followed by three MOVK instructions materializes a full 64-bit
+    // process-local helper address without relying on a literal pool.
+    words.push_back(0xD2800000u | (static_cast<uint32_t>(address & 0xFFFFu) << 5) | rd);
+    words.push_back(0xF2A00000u | (static_cast<uint32_t>((address >> 16) & 0xFFFFu) << 5) | rd);
+    words.push_back(0xF2C00000u | (static_cast<uint32_t>((address >> 32) & 0xFFFFu) << 5) | rd);
+    words.push_back(0xF2E00000u | (static_cast<uint32_t>((address >> 48) & 0xFFFFu) << 5) | rd);
+}
+
 std::shared_ptr<CompiledCode> compileProgram(
     const std::vector<jint>& opcodes,
     const std::vector<jint>& operands,
@@ -75,18 +84,36 @@ std::shared_ptr<CompiledCode> compileProgram(
         } else if (op == 1) {
             if (depth < 1) return nullptr;
             words.push_back(fnegD(static_cast<unsigned>(depth - 1), static_cast<unsigned>(depth - 1)));
-        } else if (op >= 2 && op <= 5) {
+        } else if (op >= 2 && op <= 7) {
             if (depth < 2) return nullptr;
-            uint32_t base = 0;
-            switch (op) {
-                case 2: base = 0x1E602800u; break; // FADD Dd, Dn, Dm
-                case 3: base = 0x1E603800u; break; // FSUB
-                case 4: base = 0x1E600800u; break; // FMUL
-                case 5: base = 0x1E601800u; break; // FDIV
-            }
             const unsigned left = static_cast<unsigned>(depth - 2);
             const unsigned right = static_cast<unsigned>(depth - 1);
-            words.push_back(fpBinary(base, left, left, right));
+            if (op <= 5) {
+                uint32_t base = 0;
+                switch (op) {
+                    case 2: base = 0x1E602800u; break; // FADD Dd, Dn, Dm
+                    case 3: base = 0x1E603800u; break; // FSUB
+                    case 4: base = 0x1E600800u; break; // FMUL
+                    case 5: base = 0x1E601800u; break; // FDIV
+                }
+                words.push_back(fpBinary(base, left, left, right));
+            } else {
+                // fmod/pow follow the platform's IEEE-754 math implementation.
+                // Restrict helper calls to a two-value stack: AAPCS64 permits
+                // the callee to clobber D0-D7, so no other live stack values
+                // may be held in caller-saved FP registers across the call.
+                if (depth != 2) return nullptr;
+                uintptr_t helper = 0;
+                if (op == 6) {
+                    using Helper = double (*)(double, double);
+                    helper = reinterpret_cast<uintptr_t>(static_cast<Helper>(&std::fmod));
+                } else {
+                    using Helper = double (*)(double, double);
+                    helper = reinterpret_cast<uintptr_t>(static_cast<Helper>(&std::pow));
+                }
+                emitMovAddress(words, 16, helper);
+                words.push_back(0xD63F0200u); // BLR X16; result is returned in D0
+            }
             --depth;
         } else if (op >= 10 && op <= 17) {
             if (depth < 2 || i + 1 != opcodes.size()) return nullptr;
