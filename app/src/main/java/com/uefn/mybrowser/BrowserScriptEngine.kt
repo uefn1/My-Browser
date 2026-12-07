@@ -537,7 +537,9 @@ object BrowserScriptEngine {
         val name: String = "",
         val value: Any? = null,
         var cachedEnvironment: Environment? = null,
-        var cachedEnvironmentVersion: Long = -1L
+        var cachedEnvironmentVersion: Long = -1L,
+        @Volatile var numericFastPath: Boolean = true,
+        @Volatile var numericTypeMisses: Int = 0
     )
     private fun optimizeNumericIr(ir: MutableList<NumericIrInstruction>) {
         // Reuse the conservative constant-folding rules at the IR level, before VM lowering.
@@ -792,24 +794,40 @@ object BrowserScriptEngine {
                     else -> {
                         val right = stack[--size]
                         val left = stack[size - 1]
-                        stack[size - 1] = when (instruction.opcode) {
-                            2 -> binary(left, "+", right)
-                            3 -> binary(left, "-", right)
-                            4 -> binary(left, "*", right)
-                            5 -> binary(left, "/", right)
-                            6 -> binary(left, "%", right)
-                            7 -> binary(left, "**", right)
-                            10 -> binary(left, "==", right)
-                            11 -> binary(left, "===", right)
-                            12 -> binary(left, "!=", right)
-                            13 -> binary(left, "!==", right)
-                            14 -> binary(left, ">", right)
-                            15 -> binary(left, "<", right)
-                            16 -> binary(left, ">=", right)
-                            17 -> binary(left, "<=", right)
-                            19 -> if (truthy(left)) right else left
-                            20 -> if (truthy(left)) left else right
-                            else -> Undefined
+                        val numericOpcode = instruction.opcode in 2..7 || instruction.opcode in 10..17
+                        if (numericOpcode && instruction.numericFastPath) {
+                            if (left is Double && right is Double) {
+                                // Speculative Number specialization: avoid generic JS operator
+                                // dispatch while both tagged operands satisfy the Number guard.
+                                stack[size - 1] = when (instruction.opcode) {
+                                    2 -> left + right
+                                    3 -> left - right
+                                    4 -> left * right
+                                    5 -> left / right
+                                    6 -> left % right
+                                    7 -> left.pow(right)
+                                    10, 11 -> left == right
+                                    12, 13 -> left != right
+                                    14 -> left > right
+                                    15 -> left < right
+                                    16 -> left >= right
+                                    17 -> left <= right
+                                    else -> Undefined
+                                }
+                            } else {
+                                // Deopt this instruction to the fully tagged JS operator.
+                                instruction.numericTypeMisses++
+                                instruction.numericFastPath = false
+                                stack[size - 1] = genericNumericOperation(instruction.opcode, left, right)
+                            }
+                        } else {
+                            stack[size - 1] = when (instruction.opcode) {
+                                2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17 ->
+                                    genericNumericOperation(instruction.opcode, left, right)
+                                19 -> if (truthy(left)) right else left
+                                20 -> if (truthy(left)) left else right
+                                else -> Undefined
+                            }
                         }
                     }
                 }
@@ -819,6 +837,24 @@ object BrowserScriptEngine {
             // Do not retain page objects or strings in the reusable thread-local stack.
             for (index in 0 until size) stack[index] = null
         }
+    }
+
+    private fun genericNumericOperation(opcode: Int, left: Any?, right: Any?): Any? = when (opcode) {
+        2 -> binary(left, "+", right)
+        3 -> binary(left, "-", right)
+        4 -> binary(left, "*", right)
+        5 -> binary(left, "/", right)
+        6 -> binary(left, "%", right)
+        7 -> binary(left, "**", right)
+        10 -> binary(left, "==", right)
+        11 -> binary(left, "===", right)
+        12 -> binary(left, "!=", right)
+        13 -> binary(left, "!==", right)
+        14 -> binary(left, ">", right)
+        15 -> binary(left, "<", right)
+        16 -> binary(left, ">=", right)
+        17 -> binary(left, "<=", right)
+        else -> Undefined
     }
 
     // Tier up only side-effect-free while loops with a single local increment/update.
