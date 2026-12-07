@@ -192,7 +192,7 @@ object BrowserScriptEngine {
                     "break" -> operations += LoopBodyOperation(opcode = 3)
                     "continue" -> operations += LoopBodyOperation(opcode = 4)
                     else -> {
-                        val nestedWhile = Regex("""^while\\s*\\((.*)\\)\\s*\\{([\\s\\S]*)\\}$""")
+                        val nestedWhile = Regex("""^while\s*\((.*)\)\s*\{([\s\S]*)\}$""")
                             .matchEntire(statement)
                         if (nestedWhile != null) {
                             val nestedProgram = compileLoopProgram(
