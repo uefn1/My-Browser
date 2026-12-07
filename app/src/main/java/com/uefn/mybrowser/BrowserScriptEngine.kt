@@ -78,6 +78,7 @@ object BrowserScriptEngine {
         val guards: List<Pair<NumericProgram, Boolean>> = emptyList()
     )
     private data class LoopBodyProgram(val operations: List<LoopBodyOperation>)
+    private const val MAX_COMPILED_LOOP_BODY_OPERATIONS = 32
     private data class LoopUpdateSource(
         val variable: String,
         val expression: String?,
@@ -181,7 +182,7 @@ object BrowserScriptEngine {
                     continue
                 }
                 operations += compileLoopOperation(statement, guards) ?: return false
-                if (operations.size > 32) return false
+                if (operations.size > MAX_COMPILED_LOOP_BODY_OPERATIONS) return false
             }
             return true
         }
