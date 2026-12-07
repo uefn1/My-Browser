@@ -156,7 +156,7 @@ std::shared_ptr<CompiledCode> getOrCompile(
 } // namespace
 
 extern "C" JNIEXPORT jdouble JNICALL
-Java_com_uefn_mybrowser_BrowserNativeJit_nativeRun(
+Java_com_uefn_mybrowser_BrowserScriptEngine_00024BrowserNativeJit_nativeRun(
     JNIEnv* env, jclass,
     jintArray opcodeArray, jintArray operandArray,
     jdoubleArray constantArray, jdoubleArray argumentArray) {
