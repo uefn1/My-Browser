@@ -502,7 +502,7 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun slotBackedPropertyReadsWorkAcrossObjectsWithSharedShapes() {
         assertEquals(
-            "15.0",
+            "28.0",
             executeIntoBody("let a = {x: 2, y: 3}; let b = {x: 4, y: 5}; let sum = 0; for (let i = 0; i < 4; i++) { let item = i % 2 === 0 ? a : b; sum += item.x + item.y; } document.body.textContent = String(sum);")
         )
     }
