@@ -538,7 +538,9 @@ object BrowserScriptEngine {
         val value: Any? = null,
         var cachedEnvironment: Environment? = null,
         var cachedEnvironmentVersion: Long = -1L,
-        @Volatile var numericFastPath: Boolean = true,
+        // Bit 0: observed Number/Number; bit 1: observed a tagged non-Number pair.
+        // Seeing a non-number never disables the guarded Number path permanently.
+        @Volatile var numericTypeFeedback: Int = 0,
         @Volatile var numericTypeMisses: Int = 0
     )
     private fun optimizeNumericIr(ir: MutableList<NumericIrInstruction>) {
@@ -795,10 +797,11 @@ object BrowserScriptEngine {
                         val right = stack[--size]
                         val left = stack[size - 1]
                         val numericOpcode = instruction.opcode in 2..7 || instruction.opcode in 10..17
-                        if (numericOpcode && instruction.numericFastPath) {
+                        if (numericOpcode) {
                             if (left is Double && right is Double) {
-                                // Speculative Number specialization: avoid generic JS operator
-                                // dispatch while both tagged operands satisfy the Number guard.
+                                // Guarded Number fast path remains available after a tagged
+                                // fallback, so a later Number/Number pair can specialize again.
+                                instruction.numericTypeFeedback = instruction.numericTypeFeedback or 1
                                 stack[size - 1] = when (instruction.opcode) {
                                     2 -> left + right
                                     3 -> left - right
@@ -815,15 +818,16 @@ object BrowserScriptEngine {
                                     else -> Undefined
                                 }
                             } else {
-                                // Deopt this instruction to the fully tagged JS operator.
-                                instruction.numericTypeMisses++
-                                instruction.numericFastPath = false
+                                // Record polymorphic tagged inputs and execute the full JS
+                                // operator. This is a per-execution deopt, not a permanent one.
+                                synchronized(instruction) {
+                                    instruction.numericTypeFeedback = instruction.numericTypeFeedback or 2
+                                    instruction.numericTypeMisses++
+                                }
                                 stack[size - 1] = genericNumericOperation(instruction.opcode, left, right)
                             }
                         } else {
                             stack[size - 1] = when (instruction.opcode) {
-                                2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17 ->
-                                    genericNumericOperation(instruction.opcode, left, right)
                                 19 -> if (truthy(left)) right else left
                                 20 -> if (truthy(left)) left else right
                                 else -> Undefined
