@@ -494,7 +494,7 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun shapeTrackedObjectsKeepShapeWhenValuesChangeAndInvalidateOnNewKeys() {
         assertEquals(
-            "10.0:2.0:3.0",
+            "6.0:3.0:4.0",
             executeIntoBody("let item = {x: 1}; let total = 0; for (let i = 1; i <= 3; i++) { item.x = i; total += item.x; } item.y = 4; document.body.textContent = total + ':' + item.x + ':' + item.y;")
         )
     }
