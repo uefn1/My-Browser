@@ -198,8 +198,34 @@ object BrowserScriptEngine {
         }
 
         if (!compileStatements(statements) || operations.isEmpty()) return null
-        return LoopBodyProgram(operations)
+        return optimizeLoopBody(operations)
     }
+
+    // Resolve chains of unconditional jumps before execution. The compiler only
+    // emits forward branches, but the visited set also makes this pass robust
+    // if a later lowering stage introduces a cycle.
+    private fun optimizeLoopBody(operations: MutableList<LoopBodyOperation>): LoopBodyProgram? {
+        fun resolveTarget(initialTarget: Int): Int {
+            var target = initialTarget
+            val visited = mutableSetOf<Int>()
+            while (target in operations.indices && operations[target].opcode == 2) {
+                if (!visited.add(target)) return target
+                target = operations[target].target
+            }
+            return target
+        }
+
+        for (operation in operations) {
+            if (operation.opcode == 1 || operation.opcode == 2) {
+                operation.target = resolveTarget(operation.target)
+                if (operation.target !in 0..operations.size) return null
+            } else if (operation.opcode !in 0..4) {
+                return null
+            }
+        }
+        return LoopBodyProgram(operations.toList())
+    }
+
     // mode: 0=while, 1=do-while, 2=for. The compiler patches explicit
     // conditional and unconditional jump targets into a small basic-block graph.
     private fun compileLoopProgram(
