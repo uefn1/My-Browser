@@ -192,18 +192,26 @@ object BrowserScriptEngine {
                     "break" -> operations += LoopBodyOperation(opcode = 3)
                     "continue" -> operations += LoopBodyOperation(opcode = 4)
                     else -> {
-                        val nestedWhile = Regex("""^while\s*\((.*)\)\s*\{([\s\S]*)\}$""")
-                            .matchEntire(statement)
-                        if (nestedWhile != null) {
-                            val nestedProgram = compileLoopProgram(
-                                nestedWhile.groupValues[1],
-                                LoopUpdateSource("", null, 0.0, null),
-                                nestedWhile.groupValues[2],
-                                mode = 0
-                            ) ?: return false
-                            operations += LoopBodyOperation(opcode = 5, nestedLoop = nestedProgram)
-                        } else {
-                            operations += compileLoopOperation(statement) ?: return false
+                        val nestedWhile = Regex("""^while\s*\((.*)\)\s*\{([\s\S]*)\}$""").matchEntire(statement)
+                        val nestedFor = Regex("""^for\s*\(([\s\S]*)\)\s*\{([\s\S]*)\}$""").matchEntire(statement)
+                        when {
+                            nestedFor != null -> {
+                                val header = splitLoopStatements(nestedFor.groupValues[1]) ?: return false
+                                if (header.size != 3) return false
+                                val init = Regex("""^(?:(?:var|let|const)\s+)?([A-Za-z_$][\w$]*)\s*=\s*(.+)$""").matchEntire(header[0]) ?: return false
+                                val initExpression = compileNumericExpression(init.groupValues[2]) ?: return false
+                                val condition = compileNumericExpression(header[1]) ?: return false
+                                val update = parseLoopUpdate(header[2]) ?: return false
+                                if (update.variable != init.groupValues[1]) return false
+                                val nestedProgram = compileLoopProgram(header[1], update, nestedFor.groupValues[2], mode = 2) ?: return false
+                                operations += LoopBodyOperation(variable = init.groupValues[1], expression = initExpression, opcode = 6)
+                                operations += LoopBodyOperation(opcode = 7, nestedLoop = nestedProgram)
+                            }
+                            nestedWhile != null -> {
+                                val nestedProgram = compileLoopProgram(nestedWhile.groupValues[1], LoopUpdateSource("", null, 0.0, null), nestedWhile.groupValues[2], mode = 0) ?: return false
+                                operations += LoopBodyOperation(opcode = 5, nestedLoop = nestedProgram)
+                            }
+                            else -> operations += compileLoopOperation(statement) ?: return false
                         }
                     }
                 }
@@ -234,7 +242,7 @@ object BrowserScriptEngine {
             if (operation.opcode == 1 || operation.opcode == 2) {
                 operation.target = resolveTarget(operation.target)
                 if (operation.target !in 0..operations.size) return null
-            } else if (operation.opcode !in 0..5) {
+            } else if (operation.opcode !in 0..7) {
                 return null
             }
         }
@@ -297,8 +305,12 @@ object BrowserScriptEngine {
                 2 -> pc = operation.target
                 3 -> return 1
                 4 -> return 2
-                5 -> {
+                5, 7 -> {
                     executeControlFlowProgram(operation.nestedLoop ?: error("Missing nested loop program"), environment)
+                    pc++
+                }
+                6 -> {
+                    environment.set(operation.variable, executeNumericProgram(operation.expression ?: error("Missing for initializer"), environment))
                     pc++
                 }
                 else -> error("Invalid loop-body opcode: " + operation.opcode)
