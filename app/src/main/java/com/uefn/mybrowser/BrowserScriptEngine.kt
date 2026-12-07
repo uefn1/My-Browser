@@ -70,10 +70,6 @@ object BrowserScriptEngine {
     )
     private fun parseLoopUpdate(source: String): LoopUpdateSource? {
         val text = source.trim().removePrefix("{").removeSuffix("}").trim().removeSuffix(";").trim()
-        val patterns = listOf(
-            Regex("""^([A-Za-z_$][\w$]*)\s*\+\+$""") to LoopUpdateSource::class,
-            Regex("""^([A-Za-z_$][\w$]*)\s*--$""") to LoopUpdateSource::class
-        )
         val increment = Regex("""^([A-Za-z_$][\w$]*)\s*(\+\+|--)$""").matchEntire(text)
         if (increment != null) return LoopUpdateSource(increment.groupValues[1], null, if (increment.groupValues[2] == "++") 1.0 else -1.0, null)
         val compound = Regex("""^([A-Za-z_$][\w$]*)\s*(\+=|-=)\s*(.+)$""").matchEntire(text)
