@@ -554,9 +554,41 @@ object BrowserScriptEngine {
     private fun lowerNumericIr(ir: List<NumericIrInstruction>): MutableList<NumericInstruction> =
         ir.mapTo(mutableListOf()) { NumericInstruction(it.opcode, it.operand, it.name, it.value) }
 
+    private data class NativeNumericPlan(
+        val opcodes: IntArray,
+        val operands: IntArray,
+        val constants: DoubleArray,
+        val maxArgumentIndex: Int
+    )
+    private object BrowserNativeJit {
+        val available: Boolean = try {
+            System.loadLibrary("browserjit")
+            true
+        } catch (_: LinkageError) {
+            false
+        }
+
+        @JvmStatic private external fun nativeRun(
+            opcodes: IntArray,
+            operands: IntArray,
+            constants: DoubleArray,
+            arguments: DoubleArray
+        ): Double
+
+        fun execute(plan: NativeNumericPlan, arguments: DoubleArray): Double? {
+            if (!available) return null
+            return try {
+                nativeRun(plan.opcodes, plan.operands, plan.constants, arguments).takeUnless { it.isNaN() }
+            } catch (_: LinkageError) {
+                null
+            }
+        }
+    }
     private data class NumericProgram(
         val instructions: List<NumericInstruction>,
-        val maxStackDepth: Int
+        val maxStackDepth: Int,
+        @Volatile var nativePlan: NativeNumericPlan? = null,
+        @Volatile var nativePlanAttempted: Boolean = false
     )
     // Bytecode never invokes user code, so each thread can reuse its tagged-value stack.
     private val numericExecutionStack = object : ThreadLocal<Array<Any?>>() {
@@ -760,7 +792,52 @@ object BrowserScriptEngine {
         output += NumericIrInstruction(opcode)
     }
 
+    private fun prepareNativeNumericPlan(program: NumericProgram): NativeNumericPlan? {
+        if (program.instructions.size < 3 || program.maxStackDepth !in 1..8) return null
+        val opcodes = IntArray(program.instructions.size)
+        val operands = IntArray(program.instructions.size)
+        val constants = mutableListOf<Double>()
+        var maxArgumentIndex = -1
+        program.instructions.forEachIndexed { index, instruction ->
+            when (instruction.opcode) {
+                0 -> {
+                    if (constants.size > 4095) return null
+                    opcodes[index] = 0
+                    operands[index] = constants.size
+                    constants += instruction.operand
+                }
+                21 -> {
+                    val argumentIndex = instruction.operand.toInt()
+                    if (argumentIndex !in 0..4095) return null
+                    opcodes[index] = 21
+                    operands[index] = argumentIndex
+                    maxArgumentIndex = maxOf(maxArgumentIndex, argumentIndex)
+                }
+                1, 2, 3, 4, 5 -> {
+                    opcodes[index] = instruction.opcode
+                    if (instruction.opcode == 1 && index == 0) return null
+                }
+                else -> return null
+            }
+        }
+        return NativeNumericPlan(opcodes, operands, constants.toDoubleArray(), maxArgumentIndex)
+    }
+
     private fun executeNumericProgram(program: NumericProgram, environment: Environment, arguments: List<Any?> = emptyList()): Any? {
+        if (BrowserNativeJit.available && !program.nativePlanAttempted) {
+            synchronized(program) {
+                if (!program.nativePlanAttempted) {
+                    program.nativePlan = prepareNativeNumericPlan(program)
+                    program.nativePlanAttempted = true
+                }
+            }
+        }
+        val nativePlan = program.nativePlan
+        if (nativePlan != null && nativePlan.maxArgumentIndex < arguments.size &&
+            (0..nativePlan.maxArgumentIndex).all { arguments[it] is Double }) {
+            val nativeArguments = DoubleArray(nativePlan.maxArgumentIndex + 1) { arguments[it] as Double }
+            BrowserNativeJit.execute(nativePlan, nativeArguments)?.let { return it }
+        }
         var stack = numericExecutionStack.get()
         if (stack.size < program.maxStackDepth) {
             stack = arrayOfNulls(program.maxStackDepth.coerceAtLeast(stack.size * 2))
