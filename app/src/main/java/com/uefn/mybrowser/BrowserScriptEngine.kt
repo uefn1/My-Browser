@@ -58,13 +58,17 @@ object BrowserScriptEngine {
         val arms: List<BranchArm>,
         val fallback: NumericProgram
     )
+    // Compact control-flow bytecode for hot loops. Jump targets are instruction indices.
+    private data class ControlFlowInstruction(val opcode: Int, val target: Int = -1)
+    private data class ControlFlowProgram(val instructions: List<ControlFlowInstruction>)
     private data class LoopProgram(
         val condition: NumericProgram,
         val variable: String,
         val update: NumericProgram?,
         val step: Double,
         val updateOperator: String?,
-        val body: LoopBodyProgram? = null
+        val body: LoopBodyProgram? = null,
+        val controlFlow: ControlFlowProgram
     )
     private data class LoopBodyOperation(
         val variable: String,
@@ -115,12 +119,39 @@ object BrowserScriptEngine {
         }
         return LoopBodyProgram(operations)
     }
-    private fun compileLoopProgram(conditionSource: String, update: LoopUpdateSource, bodySource: String? = null): LoopProgram? {
+    // mode: 0=while, 1=do-while, 2=for. The compiler patches explicit
+    // conditional and unconditional jump targets into a small basic-block graph.
+    private fun compileLoopProgram(
+        conditionSource: String,
+        update: LoopUpdateSource,
+        bodySource: String? = null,
+        mode: Int = 0
+    ): LoopProgram? {
         val condition = compileNumericExpression(conditionSource) ?: return null
         val expression = update.expression?.let { compileNumericExpression(it) }
         if (update.expression != null && expression == null) return null
         val body = bodySource?.let { compileLoopBody(it) }
-        return LoopProgram(condition, update.variable, expression, update.step, update.operator, body)
+        if (bodySource != null && body == null) return null
+        val instructions = when (mode) {
+            1 -> listOf(
+                ControlFlowInstruction(1),                 // body
+                ControlFlowInstruction(0, 3),               // test; exit when false
+                ControlFlowInstruction(2, 0)                // back edge
+            )
+            2 -> listOf(
+                ControlFlowInstruction(0, 4),               // test; exit when false
+                ControlFlowInstruction(1),                   // body
+                ControlFlowInstruction(3),                   // for-update
+                ControlFlowInstruction(2, 0)                 // back edge
+            )
+            else -> listOf(
+                ControlFlowInstruction(0, 3),               // test; exit when false
+                ControlFlowInstruction(1),                   // body
+                ControlFlowInstruction(2, 0)                 // back edge
+            )
+        }
+        return LoopProgram(condition, update.variable, expression, update.step, update.operator, body,
+            ControlFlowProgram(instructions))
     }
     private fun executeLoopBody(body: LoopBodyProgram, environment: Environment) {
         for (operation in body.operations) {
@@ -138,6 +169,38 @@ object BrowserScriptEngine {
         val next = if (program.updateOperator == null) number(current) + program.step
             else binary(current, program.updateOperator, executeNumericProgram(program.update!!, environment))
         environment.set(program.variable, next)
+    }
+
+    // Execute control-flow bytecode by program counter. Opcode 0 tests the loop
+    // condition, 1 executes the body, 2 jumps, and 3 applies a for-loop update.
+    private fun executeControlFlowProgram(program: LoopProgram, environment: Environment) {
+        var pc = 0
+        var iterations = 0
+        while (pc in program.controlFlow.instructions.indices) {
+            when (val instruction = program.controlFlow.instructions[pc]) {
+                else -> when (instruction.opcode) {
+                    0 -> {
+                        if (!truthy(executeNumericProgram(program.condition, environment))) pc = instruction.target
+                        else pc++
+                    }
+                    1 -> {
+                        val body = program.body
+                        if (body != null) executeLoopBody(body, environment)
+                        else applyLoopUpdate(program, environment)
+                        pc++
+                    }
+                    2 -> {
+                        check(++iterations <= 10_000) { "Loop limit exceeded" }
+                        pc = instruction.target
+                    }
+                    3 -> {
+                        applyLoopUpdate(program, environment)
+                        pc++
+                    }
+                    else -> error("Invalid control-flow opcode: " + instruction.opcode)
+                }
+            }
+        }
     }
     private data class HotLoopEntry(var hits: Int = 0, var attempted: Boolean = false, var program: LoopProgram? = null)
     private val hotLoops = object : LinkedHashMap<String, HotLoopEntry>(16, 0.75f, true) {}
@@ -481,7 +544,7 @@ object BrowserScriptEngine {
         entry.hits++
         if (!entry.attempted && entry.hits >= 2) {
             entry.attempted = true
-            entry.program = compileLoopProgram(conditionSource, updateSource)
+            entry.program = compileLoopProgram(conditionSource, updateSource, mode = 0)
         }
         while (hotLoops.size > MAX_HOT_LOOPS) {
             val iterator = hotLoops.entries.iterator()
@@ -490,11 +553,7 @@ object BrowserScriptEngine {
             iterator.remove()
         }
         val program = entry.program ?: return null
-        var guard = 0
-        while (truthy(executeNumericProgram(program.condition, environment))) {
-            check(++guard <= 10_000) { "Loop limit exceeded" }
-            applyLoopUpdate(program, environment)
-        }
+        executeControlFlowProgram(program, environment)
         return true
     }
 
@@ -508,7 +567,7 @@ object BrowserScriptEngine {
         entry.hits++
         if (!entry.attempted && entry.hits >= 2) {
             entry.attempted = true
-            entry.program = compileLoopProgram(conditionSource, updateSource)
+            entry.program = compileLoopProgram(conditionSource, updateSource, mode = 1)
         }
         while (hotLoops.size > MAX_HOT_LOOPS) {
             val iterator = hotLoops.entries.iterator()
@@ -517,11 +576,7 @@ object BrowserScriptEngine {
             iterator.remove()
         }
         val program = entry.program ?: return null
-        var guard = 0
-        do {
-            check(++guard <= 10_000) { "Loop limit exceeded" }
-            applyLoopUpdate(program, environment)
-        } while (truthy(executeNumericProgram(program.condition, environment)))
+        executeControlFlowProgram(program, environment)
         return true
     }
 
@@ -1666,7 +1721,7 @@ object BrowserScriptEngine {
             entry.hits++
             if (!entry.attempted && entry.hits >= 2) {
                 entry.attempted = true
-                entry.program = compileLoopProgram(conditionSource, update, body)
+                entry.program = compileLoopProgram(conditionSource, update, body, mode = 2)
             }
             while (hotLoops.size > MAX_HOT_LOOPS) {
                 val iterator = hotLoops.entries.iterator()
@@ -1675,17 +1730,7 @@ object BrowserScriptEngine {
                 iterator.remove()
             }
             val program = entry.program ?: return null
-            var guard = 0
-            while (truthy(executeNumericProgram(program.condition, environment))) {
-                check(++guard <= 10_000) { "Loop limit exceeded" }
-                try {
-                    val compiledBody = program.body
-                    if (compiledBody != null) executeLoopBody(compiledBody, environment)
-                    else runProgram(body, environment)
-                } catch (_: ContinueSignal) { }
-                catch (_: BreakSignal) { break }
-                applyLoopUpdate(program, environment)
-            }
+            executeControlFlowProgram(program, environment)
             return true
         }
 
