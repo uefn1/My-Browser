@@ -194,7 +194,17 @@ object BrowserScriptEngine {
                     else -> {
                         val nestedWhile = Regex("""^while\s*\((.*)\)\s*\{([\s\S]*)\}$""").matchEntire(statement)
                         val nestedFor = Regex("""^for\s*\(([\s\S]*)\)\s*\{([\s\S]*)\}$""").matchEntire(statement)
+                        val nestedDoWhile = Regex("""^do\s*\{([\s\S]*)\}\s*while\s*\((.*)\)$""").matchEntire(statement)
                         when {
+                            nestedDoWhile != null -> {
+                                val nestedProgram = compileLoopProgram(
+                                    nestedDoWhile.groupValues[2],
+                                    LoopUpdateSource("", null, 0.0, null),
+                                    nestedDoWhile.groupValues[1],
+                                    mode = 1
+                                ) ?: return false
+                                operations += LoopBodyOperation(opcode = 8, nestedLoop = nestedProgram)
+                            }
                             nestedFor != null -> {
                                 val header = splitLoopStatements(nestedFor.groupValues[1]) ?: return false
                                 if (header.size != 3) return false
@@ -242,7 +252,7 @@ object BrowserScriptEngine {
             if (operation.opcode == 1 || operation.opcode == 2) {
                 operation.target = resolveTarget(operation.target)
                 if (operation.target !in 0..operations.size) return null
-            } else if (operation.opcode !in 0..7) {
+            } else if (operation.opcode !in 0..8) {
                 return null
             }
         }
@@ -305,7 +315,7 @@ object BrowserScriptEngine {
                 2 -> pc = operation.target
                 3 -> return 1
                 4 -> return 2
-                5, 7 -> {
+                5, 7, 8 -> {
                     executeControlFlowProgram(operation.nestedLoop ?: error("Missing nested loop program"), environment)
                     pc++
                 }
