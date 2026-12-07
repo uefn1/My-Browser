@@ -396,6 +396,14 @@ object BrowserScriptEngine {
     private data class HotLoopEntry(var hits: Int = 0, var attempted: Boolean = false, var program: LoopProgram? = null)
     private val hotLoops = object : LinkedHashMap<String, HotLoopEntry>(16, 0.75f, true) {}
     private const val MAX_HOT_LOOPS = 128
+    private data class CallSiteEntry(
+        val function: FunctionValue,
+        val argumentSignature: String
+    )
+    private class CallSiteInlineCache {
+        val entries = mutableListOf<CallSiteEntry>()
+        var megamorphic = false
+    }
     private class FunctionValue(val parameters: List<String>, val body: String, val closure: Environment) {
         // A small polymorphic inline cache: each argument-type signature owns
         // independent feedback and bytecode, preventing one signature poisoning another.
@@ -1722,6 +1730,10 @@ object BrowserScriptEngine {
     }
 
     private class Parser(private val tokens: List<Token>, private val environment: Environment) {
+        // Call-site-local polymorphic inline caches persist while this script's
+        // Parser executes (including repeated calls inside loops).
+        private val callSiteCaches = HashMap<Int, CallSiteInlineCache>()
+
         private var index = 0
         private var evaluating = true
         private var statementCount = 0
@@ -2336,6 +2348,7 @@ object BrowserScriptEngine {
                     value = PropertyReference(resolve(value), key)
                 }
                 eat("(") -> {
+                    val callSiteId = index - 1
                     val args = mutableListOf<Any?>()
                     if (!at(")")) do {
                         if (eat("...")) {
@@ -2347,7 +2360,7 @@ object BrowserScriptEngine {
                         } else args += resolve(expression())
                     } while (eat(","))
                     requireToken(")")
-                    value = if (evaluating) call(resolve(value), args) else Undefined
+                    value = if (evaluating) callAtSite(resolve(value), args, callSiteId) else Undefined
                 }
                 eat("++", "--") -> {
                     val operator = tokens[index - 1].text
@@ -2371,6 +2384,28 @@ object BrowserScriptEngine {
             is NativeFunction -> function.invoke(arguments)
             is FunctionValue -> invokeUserFunction(function, arguments)
             else -> throw IllegalStateException("TypeError: value is not callable")
+        }
+
+        private fun callAtSite(function: Any?, arguments: List<Any?>, site: Int): Any? {
+            if (function !is FunctionValue) return call(function, arguments)
+            val cache = callSiteCaches.getOrPut(site) { CallSiteInlineCache() }
+            if (cache.megamorphic) return invokeUserFunction(function, arguments)
+            val signature = arguments.joinToString("|") { typeOf(it) }
+            val cached = cache.entries.firstOrNull {
+                it.function === function && it.argumentSignature == signature
+            }
+            if (cached != null) {
+                // Guard both callee identity and argument representation before
+                // bypassing generic callable dispatch.
+                return invokeUserFunction(cached.function, arguments)
+            }
+            if (cache.entries.size < 4) {
+                cache.entries += CallSiteEntry(function, signature)
+            } else {
+                cache.entries.clear()
+                cache.megamorphic = true
+            }
+            return invokeUserFunction(function, arguments)
         }
 
         private fun isArrowParameterList(start: Int): Boolean {
