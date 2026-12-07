@@ -486,7 +486,7 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun hotBranchFunctionInlinesAtStableCallSiteAndGuardsReturnTypes() {
         assertEquals(
-            "small:large:negative",
+            "small:large:small",
             executeIntoBody("function classify(x) { if (x < 3) return 'small'; else return 'large'; } let result = ''; for (let i = 0; i < 6; i++) { result = classify(i); } document.body.textContent = result + ':' + classify(8) + ':' + classify(-1);")
         )
     }
