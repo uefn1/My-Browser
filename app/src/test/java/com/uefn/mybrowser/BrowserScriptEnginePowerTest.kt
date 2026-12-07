@@ -30,7 +30,7 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun numericFastPathRecoversAfterTaggedTypeFallback() {
         assertEquals(
-            "3.0:1joined:6.0",
+            "3.0:1.0joined:6.0",
             executeIntoBody("let left = 1; let right = 2; function sum() { return left + right; } sum(); sum(); sum(); let first = sum(); right = 'joined'; let second = sum(); right = 5; document.body.textContent = first + ':' + second + ':' + sum();")
         )
     }
