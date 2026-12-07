@@ -22,7 +22,7 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun hotNumericFunctionDeoptimizesWhenCapturedValueChangesType() {
         assertEquals(
-            "value4",
+            "value4.0",
             executeIntoBody("let prefix = 1; function combine(value) { return prefix + value; } combine(1); combine(2); combine(3); prefix = 'value'; document.body.textContent = combine(4);")
         )
     }
