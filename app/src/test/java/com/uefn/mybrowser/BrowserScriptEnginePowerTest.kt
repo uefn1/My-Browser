@@ -467,4 +467,12 @@ class BrowserScriptEnginePowerTest {
         )
     }
 
+    @Test
+    fun callSiteInlineCacheGuardsChangingFunctionTargets() {
+        assertEquals(
+            "14",
+            executeIntoBody("function add(x) { return x + 1; } function multiply(x) { return x * 2; } let fn = add; let result = 0; for (let i = 1; i <= 4; i++) { if (i === 3) fn = multiply; result += fn(i); } document.body.textContent = String(result);")
+        )
+    }
+
 }
