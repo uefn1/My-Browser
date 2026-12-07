@@ -42,6 +42,17 @@ uint32_t fmovD(unsigned rd, unsigned rn) {
 uint32_t fnegD(unsigned rd, unsigned rn) {
     return 0x1E614000u | ((rn & 31u) << 5) | (rd & 31u);
 }
+uint32_t fcmpD(unsigned rn, unsigned rm) {
+    return 0x1E602000u | ((rm & 31u) << 16) | ((rn & 31u) << 5);
+}
+uint32_t csetW(unsigned rd, unsigned condition) {
+    // CSET is the CSINC alias with both sources set to WZR and inverted condition.
+    return 0x1A800400u | (31u << 16) | ((condition & 15u) << 12) |
+           (31u << 5) | (rd & 31u);
+}
+uint32_t ucvtfDFromW(unsigned rd, unsigned rn) {
+    return 0x1E230000u | ((rn & 31u) << 5) | (rd & 31u);
+}
 
 std::shared_ptr<CompiledCode> compileProgram(
     const std::vector<jint>& opcodes,
@@ -74,6 +85,25 @@ std::shared_ptr<CompiledCode> compileProgram(
             const unsigned left = static_cast<unsigned>(depth - 2);
             const unsigned right = static_cast<unsigned>(depth - 1);
             words.push_back(fpBinary(base, left, left, right));
+            --depth;
+        } else if (op >= 10 && op <= 17) {
+            if (depth < 2 || i + 1 != opcodes.size()) return nullptr;
+            const unsigned left = static_cast<unsigned>(depth - 2);
+            const unsigned right = static_cast<unsigned>(depth - 1);
+            unsigned condition = 0;
+            bool reverse = false;
+            switch (op) {
+                case 10: case 11: condition = 0; break;  // EQ
+                case 12: case 13: condition = 1; break;  // NE (also true for unordered/NaN)
+                case 14: condition = 12; break;          // GT
+                case 15: condition = 12; reverse = true; break; // LT = reversed GT
+                case 16: condition = 10; break;          // GE
+                case 17: condition = 10; reverse = true; break; // LE = reversed GE
+                default: return nullptr;
+            }
+            words.push_back(fcmpD(reverse ? right : left, reverse ? left : right));
+            words.push_back(csetW(9, condition));
+            words.push_back(ucvtfDFromW(left, 9));
             --depth;
         } else {
             return nullptr;

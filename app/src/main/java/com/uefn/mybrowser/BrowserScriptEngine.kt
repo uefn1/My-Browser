@@ -558,7 +558,8 @@ object BrowserScriptEngine {
         val opcodes: IntArray,
         val operands: IntArray,
         val constants: DoubleArray,
-        val maxArgumentIndex: Int
+        val maxArgumentIndex: Int,
+        val resultIsBoolean: Boolean
     )
     private object BrowserNativeJit {
         val available: Boolean = try {
@@ -575,10 +576,11 @@ object BrowserScriptEngine {
             arguments: DoubleArray
         ): Double
 
-        fun execute(plan: NativeNumericPlan, arguments: DoubleArray): Double? {
+        fun execute(plan: NativeNumericPlan, arguments: DoubleArray): Any? {
             if (!available) return null
             return try {
-                nativeRun(plan.opcodes, plan.operands, plan.constants, arguments).takeUnless { it.isNaN() }
+                val result = nativeRun(plan.opcodes, plan.operands, plan.constants, arguments)
+                if (result.isNaN()) null else if (plan.resultIsBoolean) result != 0.0 else result
             } catch (_: LinkageError) {
                 null
             }
@@ -798,6 +800,7 @@ object BrowserScriptEngine {
         val operands = IntArray(program.instructions.size)
         val constants = mutableListOf<Double>()
         var maxArgumentIndex = -1
+        var resultIsBoolean = false
         program.instructions.forEachIndexed { index, instruction ->
             when (instruction.opcode) {
                 0 -> {
@@ -817,10 +820,17 @@ object BrowserScriptEngine {
                     opcodes[index] = instruction.opcode
                     if (instruction.opcode == 1 && index == 0) return null
                 }
+                10, 11, 12, 13, 14, 15, 16, 17 -> {
+                    // Native comparisons are only safe as the final operation:
+                    // JS booleans are not interchangeable with numeric 0/1 in later arithmetic.
+                    if (index != program.instructions.lastIndex) return null
+                    opcodes[index] = instruction.opcode
+                    resultIsBoolean = true
+                }
                 else -> return null
             }
         }
-        return NativeNumericPlan(opcodes, operands, constants.toDoubleArray(), maxArgumentIndex)
+        return NativeNumericPlan(opcodes, operands, constants.toDoubleArray(), maxArgumentIndex, resultIsBoolean)
     }
 
     private fun executeNumericProgram(program: NumericProgram, environment: Environment, arguments: List<Any?> = emptyList()): Any? {

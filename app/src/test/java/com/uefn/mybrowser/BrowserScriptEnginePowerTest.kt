@@ -28,6 +28,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun nativeComparisonTierPreservesBooleanAndNaNSemantics() {
+        assertEquals(
+            "false:true:false:true",
+            executeIntoBody("function less(a, b) { return a < b; } function atMost(a, b) { return a <= b; } less(3, 2); less(4, 2); less(5, 2); atMost(3, 2); atMost(4, 2); atMost(5, 2); document.body.textContent = less(NaN, 2) + ':' + less(1, 2) + ':' + atMost(NaN, 2) + ':' + atMost(2, 2);")
+        )
+    }
+
+    @Test
     fun numericFastPathRecoversAfterTaggedTypeFallback() {
         assertEquals(
             "3.0:1.0joined:6.0",
