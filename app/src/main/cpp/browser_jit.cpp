@@ -81,9 +81,12 @@ std::shared_ptr<CompiledCode> compileProgram(
             if (op == 0 && static_cast<size_t>(operand) >= constants.size()) return nullptr;
             words.push_back(ldrD(static_cast<unsigned>(depth), op == 0 ? 0u : 1u, static_cast<unsigned>(operand)));
             ++depth;
-        } else if (op == 1) {
+        } else if (op == 1 || op == 8) {
             if (depth < 1) return nullptr;
-            words.push_back(fnegD(static_cast<unsigned>(depth - 1), static_cast<unsigned>(depth - 1)));
+            // Unary plus is an identity operation for this numeric-only tier.
+            if (op == 1) {
+                words.push_back(fnegD(static_cast<unsigned>(depth - 1), static_cast<unsigned>(depth - 1)));
+            }
         } else if (op >= 2 && op <= 7) {
             if (depth < 2) return nullptr;
             const unsigned left = static_cast<unsigned>(depth - 2);
