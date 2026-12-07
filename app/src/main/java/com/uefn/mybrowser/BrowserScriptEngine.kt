@@ -78,7 +78,8 @@ object BrowserScriptEngine {
         val operator: String? = null,
         val opcode: Int = 0,
         val condition: NumericProgram? = null,
-        var target: Int = -1
+        var target: Int = -1,
+        val nestedLoop: LoopProgram? = null
     )
     private data class LoopBodyProgram(val operations: List<LoopBodyOperation>)
     private const val MAX_COMPILED_LOOP_BODY_OPERATIONS = 32
@@ -190,7 +191,21 @@ object BrowserScriptEngine {
                 when (statement.trim()) {
                     "break" -> operations += LoopBodyOperation(opcode = 3)
                     "continue" -> operations += LoopBodyOperation(opcode = 4)
-                    else -> operations += compileLoopOperation(statement) ?: return false
+                    else -> {
+                        val nestedWhile = Regex("""^while\\s*\\((.*)\\)\\s*\\{([\\s\\S]*)\\}$""")
+                            .matchEntire(statement)
+                        if (nestedWhile != null) {
+                            val nestedProgram = compileLoopProgram(
+                                nestedWhile.groupValues[1],
+                                LoopUpdateSource("", null, 0.0, null),
+                                nestedWhile.groupValues[2],
+                                mode = 0
+                            ) ?: return false
+                            operations += LoopBodyOperation(opcode = 5, nestedLoop = nestedProgram)
+                        } else {
+                            operations += compileLoopOperation(statement) ?: return false
+                        }
+                    }
                 }
                 if (operations.size > MAX_COMPILED_LOOP_BODY_OPERATIONS) return false
             }
@@ -219,7 +234,7 @@ object BrowserScriptEngine {
             if (operation.opcode == 1 || operation.opcode == 2) {
                 operation.target = resolveTarget(operation.target)
                 if (operation.target !in 0..operations.size) return null
-            } else if (operation.opcode !in 0..4) {
+            } else if (operation.opcode !in 0..5) {
                 return null
             }
         }
@@ -282,6 +297,10 @@ object BrowserScriptEngine {
                 2 -> pc = operation.target
                 3 -> return 1
                 4 -> return 2
+                5 -> {
+                    executeControlFlowProgram(operation.nestedLoop ?: error("Missing nested loop program"), environment)
+                    pc++
+                }
                 else -> error("Invalid loop-body opcode: " + operation.opcode)
             }
         }
