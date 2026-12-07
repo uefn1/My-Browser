@@ -88,7 +88,7 @@ object BrowserScriptEngine {
     // Any new lexical binding can invalidate a cached owner by introducing shadowing.
     // Value overwrites do not change this epoch, so hot lexical loads stay on the fast path.
     @Volatile private var environmentStructureVersion: Long = 0L
-    private inner class EnvironmentBindingMap : LinkedHashMap<String, Any?>() {
+    private class EnvironmentBindingMap : LinkedHashMap<String, Any?>() {
         override fun put(key: String, value: Any?): Any? {
             if (!containsKey(key)) environmentStructureVersion++
             return super.put(key, value)
