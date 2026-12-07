@@ -59,8 +59,40 @@ object BrowserScriptEngine {
         val condition: NumericProgram,
         val variable: String,
         val update: NumericProgram?,
-        val increment: Boolean
+        val step: Double,
+        val updateOperator: String?
     )
+    private data class LoopUpdateSource(
+        val variable: String,
+        val expression: String?,
+        val step: Double,
+        val operator: String?
+    )
+    private fun parseLoopUpdate(source: String): LoopUpdateSource? {
+        val text = source.trim().removePrefix("{").removeSuffix("}").trim().removeSuffix(";").trim()
+        val patterns = listOf(
+            Regex("""^([A-Za-z_$][\w$]*)\s*\+\+$""") to LoopUpdateSource::class,
+            Regex("""^([A-Za-z_$][\w$]*)\s*--$""") to LoopUpdateSource::class
+        )
+        val increment = Regex("""^([A-Za-z_$][\w$]*)\s*(\+\+|--)$""").matchEntire(text)
+        if (increment != null) return LoopUpdateSource(increment.groupValues[1], null, if (increment.groupValues[2] == "++") 1.0 else -1.0, null)
+        val compound = Regex("""^([A-Za-z_$][\w$]*)\s*(\+=|-=)\s*(.+)$""").matchEntire(text)
+            ?: return null
+        return LoopUpdateSource(compound.groupValues[1], compound.groupValues[3], 0.0,
+            if (compound.groupValues[2] == "+=") "+" else "-")
+    }
+    private fun compileLoopProgram(conditionSource: String, update: LoopUpdateSource): LoopProgram? {
+        val condition = compileNumericExpression(conditionSource) ?: return null
+        val expression = update.expression?.let { compileNumericExpression(it) }
+        if (update.expression != null && expression == null) return null
+        return LoopProgram(condition, update.variable, expression, update.step, update.operator)
+    }
+    private fun applyLoopUpdate(program: LoopProgram, environment: Environment) {
+        val current = environment.get(program.variable)
+        val next = if (program.updateOperator == null) number(current) + program.step
+            else binary(current, program.updateOperator, executeNumericProgram(program.update!!, environment))
+        environment.set(program.variable, next)
+    }
     private data class HotLoopEntry(var hits: Int = 0, var attempted: Boolean = false, var program: LoopProgram? = null)
     private val hotLoops = object : LinkedHashMap<String, HotLoopEntry>(16, 0.75f, true) {}
     private const val MAX_HOT_LOOPS = 128
@@ -395,22 +427,14 @@ object BrowserScriptEngine {
     // Tier up only side-effect-free while loops with a single local increment/update.
     // All other loop bodies retain the full interpreter path.
     private fun runHotNumericLoop(conditionSource: String, bodySource: String, environment: Environment): Boolean? {
-        val body = bodySource.trim().removePrefix("{").removeSuffix("}").trim().removeSuffix(";").trim()
-        val incrementMatch = Regex("""^([A-Za-z_$][\w$]*)\s*\+\+$""").matchEntire(body)
-        val addMatch = Regex("""^([A-Za-z_$][\w$]*)\s*\+=\s*(.+)$""").matchEntire(body)
-        val variable = incrementMatch?.groupValues?.get(1) ?: addMatch?.groupValues?.get(1) ?: return null
-        if (environment.findOwner(variable) == null) return null
+        val updateSource = parseLoopUpdate(body) ?: return null
+        if (environment.findOwner(updateSource.variable) == null) return null
         val key = conditionSource.trim() + "|" + body
         val entry = hotLoops.getOrPut(key) { HotLoopEntry() }
         entry.hits++
         if (!entry.attempted && entry.hits >= 2) {
             entry.attempted = true
-            val condition = compileNumericExpression(conditionSource)
-            val update = if (incrementMatch != null) null
-                else compileNumericExpression(addMatch!!.groupValues[2])
-            if (condition != null && (incrementMatch != null || update != null)) {
-                entry.program = LoopProgram(condition, variable, update, incrementMatch != null)
-            }
+            entry.program = compileLoopProgram(conditionSource, updateSource)
         }
         while (hotLoops.size > MAX_HOT_LOOPS) {
             val iterator = hotLoops.entries.iterator()
@@ -422,10 +446,7 @@ object BrowserScriptEngine {
         var guard = 0
         while (truthy(executeNumericProgram(program.condition, environment))) {
             check(++guard <= 10_000) { "Loop limit exceeded" }
-            val current = environment.get(program.variable)
-            val next = if (program.increment) number(current) + 1.0
-                else binary(current, "+", executeNumericProgram(program.update!!, environment))
-            environment.set(program.variable, next)
+            applyLoopUpdate(program, environment)
         }
         return true
     }
@@ -433,21 +454,14 @@ object BrowserScriptEngine {
     // A do-while tier for a single local increment/update. The body runs before
     // the condition, preserving do-while's mandatory first iteration.
     private fun runHotNumericDoWhileLoop(conditionSource: String, bodySource: String, environment: Environment): Boolean? {
-        val body = bodySource.trim().removePrefix("{").removeSuffix("}").trim().removeSuffix(";").trim()
-        val incrementMatch = Regex("""^([A-Za-z_$][\w$]*)\s*\+\+$""").matchEntire(body)
-        val addMatch = Regex("""^([A-Za-z_$][\w$]*)\s*\+=\s*(.+)$""").matchEntire(body)
-        val variable = incrementMatch?.groupValues?.get(1) ?: addMatch?.groupValues?.get(1) ?: return null
-        if (environment.findOwner(variable) == null) return null
-        val key = "do|" + conditionSource.trim() + "|" + body
+        val updateSource = parseLoopUpdate(bodySource) ?: return null
+        if (environment.findOwner(updateSource.variable) == null) return null
+        val key = "do|" + conditionSource.trim() + "|" + bodySource.trim()
         val entry = hotLoops.getOrPut(key) { HotLoopEntry() }
         entry.hits++
         if (!entry.attempted && entry.hits >= 2) {
             entry.attempted = true
-            val condition = compileNumericExpression(conditionSource)
-            val update = if (incrementMatch != null) null else compileNumericExpression(addMatch!!.groupValues[2])
-            if (condition != null && (incrementMatch != null || update != null)) {
-                entry.program = LoopProgram(condition, variable, update, incrementMatch != null)
-            }
+            entry.program = compileLoopProgram(conditionSource, updateSource)
         }
         while (hotLoops.size > MAX_HOT_LOOPS) {
             val iterator = hotLoops.entries.iterator()
@@ -459,10 +473,7 @@ object BrowserScriptEngine {
         var guard = 0
         do {
             check(++guard <= 10_000) { "Loop limit exceeded" }
-            val current = environment.get(program.variable)
-            val next = if (program.increment) number(current) + 1.0
-                else binary(current, "+", executeNumericProgram(program.update!!, environment))
-            environment.set(program.variable, next)
+            applyLoopUpdate(program, environment)
         } while (truthy(executeNumericProgram(program.condition, environment)))
         return true
     }
@@ -1581,20 +1592,14 @@ object BrowserScriptEngine {
 
         private fun executeHotFor(conditionSource: String, updateSource: String, bodySource: String): Boolean? {
             val body = bodySource.trim()
-            val incrementMatch = Regex("""^([A-Za-z_$][\w$]*)\s*\+\+$""").matchEntire(updateSource.trim())
-            val addMatch = Regex("""^([A-Za-z_$][\w$]*)\s*\+=\s*(.+)$""").matchEntire(updateSource.trim())
-            val variable = incrementMatch?.groupValues?.get(1) ?: addMatch?.groupValues?.get(1) ?: return null
-            if (environment.findOwner(variable) == null) return null
+            val update = parseLoopUpdate(updateSource) ?: return null
+            if (environment.findOwner(update.variable) == null) return null
             val key = "for|" + conditionSource.trim() + "|" + updateSource.trim() + "|" + body
             val entry = hotLoops.getOrPut(key) { HotLoopEntry() }
             entry.hits++
             if (!entry.attempted && entry.hits >= 2) {
                 entry.attempted = true
-                val condition = compileNumericExpression(conditionSource)
-                val update = if (incrementMatch != null) null else compileNumericExpression(addMatch!!.groupValues[2])
-                if (condition != null && (incrementMatch != null || update != null)) {
-                    entry.program = LoopProgram(condition, variable, update, incrementMatch != null)
-                }
+                entry.program = compileLoopProgram(conditionSource, update)
             }
             while (hotLoops.size > MAX_HOT_LOOPS) {
                 val iterator = hotLoops.entries.iterator()
@@ -1609,10 +1614,7 @@ object BrowserScriptEngine {
                 try { runProgram(body, environment) }
                 catch (_: ContinueSignal) { }
                 catch (_: BreakSignal) { break }
-                val current = environment.get(program.variable)
-                val next = if (program.increment) number(current) + 1.0
-                    else binary(current, "+", executeNumericProgram(program.update!!, environment))
-                environment.set(program.variable, next)
+                applyLoopUpdate(program, environment)
             }
             return true
         }
