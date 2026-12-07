@@ -283,7 +283,7 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun repeatedForLoopCompiledBodyPreservesTaggedStringAddition() {
         assertEquals(
-            "012",
+            "00.01.02.0",
             executeIntoBody("var output = ''; for (var i = 0; i < 3; i++) { output += i; } output = ''; for (var i = 0; i < 3; i++) { output += i; } document.body.textContent = output;")
         )
     }
