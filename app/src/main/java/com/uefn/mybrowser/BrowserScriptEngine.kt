@@ -50,10 +50,13 @@ object BrowserScriptEngine {
         var program: NumericProgram? = null
         var branchProgram: BranchProgram? = null
     }
-    private data class BranchProgram(
+    private data class BranchArm(
         val condition: NumericProgram,
-        val whenTrue: NumericProgram,
-        val whenFalse: NumericProgram
+        val result: NumericProgram
+    )
+    private data class BranchProgram(
+        val arms: List<BranchArm>,
+        val fallback: NumericProgram
     )
     private data class LoopProgram(
         val condition: NumericProgram,
@@ -1445,28 +1448,48 @@ object BrowserScriptEngine {
             specialization: FunctionSpecialization
         ): Any? {
             val body = function.body.trim()
-            // Tier up simple if/else return functions into three verified bytecode
-            // regions. Only the selected arm executes, preserving branch semantics.
+            // Tier up a bounded if / else-if / else return chain. Each condition
+            // and result is a separate bytecode region; unselected arms never execute.
             if (specialization.calls >= FUNCTION_HOT_THRESHOLD &&
                 !specialization.returnTypeChanged && specialization.branchProgram == null) {
-                val match = Regex("""^if\s*\(([^()]*)\)\s*return\s+([^;]+);\s*else\s*return\s+([^;]+);$""")
+                val match = Regex("""^if\s*\(([^()]*)\)\s*return\s+([^;]+);\s*else\s*if\s*\(([^()]*)\)\s*return\s+([^;]+);\s*else\s*return\s+([^;]+);$""")
                     .matchEntire(body)
                 if (match != null) {
-                    val condition = compileNumericExpression(match.groupValues[1], function.parameters)
-                    val whenTrue = compileNumericExpression(match.groupValues[2], function.parameters)
-                    val whenFalse = compileNumericExpression(match.groupValues[3], function.parameters)
-                    if (condition != null && whenTrue != null && whenFalse != null) {
-                        specialization.branchProgram = BranchProgram(condition, whenTrue, whenFalse)
+                    val firstCondition = compileNumericExpression(match.groupValues[1], function.parameters)
+                    val firstResult = compileNumericExpression(match.groupValues[2], function.parameters)
+                    val secondCondition = compileNumericExpression(match.groupValues[3], function.parameters)
+                    val secondResult = compileNumericExpression(match.groupValues[4], function.parameters)
+                    val fallback = compileNumericExpression(match.groupValues[5], function.parameters)
+                    if (firstCondition != null && firstResult != null &&
+                        secondCondition != null && secondResult != null && fallback != null) {
+                        specialization.branchProgram = BranchProgram(
+                            listOf(BranchArm(firstCondition, firstResult), BranchArm(secondCondition, secondResult)),
+                            fallback
+                        )
+                    }
+                }
+                if (specialization.branchProgram == null) {
+                    val simple = Regex("""^if\s*\(([^()]*)\)\s*return\s+([^;]+);\s*else\s*return\s+([^;]+);$""")
+                        .matchEntire(body)
+                    if (simple != null) {
+                        val condition = compileNumericExpression(simple.groupValues[1], function.parameters)
+                        val whenTrue = compileNumericExpression(simple.groupValues[2], function.parameters)
+                        val whenFalse = compileNumericExpression(simple.groupValues[3], function.parameters)
+                        if (condition != null && whenTrue != null && whenFalse != null) {
+                            specialization.branchProgram = BranchProgram(listOf(BranchArm(condition, whenTrue)), whenFalse)
+                        }
                     }
                 }
             }
             specialization.branchProgram?.let { branch ->
-                val condition = executeNumericProgram(branch.condition, local, args)
-                val result = executeNumericProgram(
-                    if (truthy(condition)) branch.whenTrue else branch.whenFalse,
-                    local,
-                    args
-                )
+                var selected = branch.fallback
+                for (arm in branch.arms) {
+                    if (truthy(executeNumericProgram(arm.condition, local, args))) {
+                        selected = arm.result
+                        break
+                    }
+                }
+                val result = executeNumericProgram(selected, local, args)
                 val resultType = typeOf(result)
                 val previousType = specialization.observedReturnType
                 if (previousType == null) specialization.observedReturnType = resultType
