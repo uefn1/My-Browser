@@ -136,7 +136,7 @@ object BrowserScriptEngine {
             if (update.expression != null && expression == null) return null
             return LoopBodyOperation(update.variable, expression, update.step, update.operator, condition)
         }
-        val assignment = Regex("""^([A-Za-z_$][\\w$]*)\\s*(=|\\+=|-=|\\*=|/=|%=)\\s*(.+)$""")
+        val assignment = Regex("""^([A-Za-z_$][\w$]*)\s*(=|\+=|-=|\*=|/=|%=)\s*(.+)$""")
             .matchEntire(statement) ?: return null
         val rightHandSide = assignment.groupValues[3]
         // Keep literal strings and unsupported expressions on the interpreter path.
@@ -154,7 +154,7 @@ object BrowserScriptEngine {
         if (statements.isEmpty() || statements.size > 8) return null
         val operations = mutableListOf<LoopBodyOperation>()
         for (statement in statements) {
-            val conditional = Regex("""^if\\s*\\((.*)\\)\\s*\\{([\\s\\S]*)\\}$""").matchEntire(statement)
+            val conditional = Regex("""^if\s*\((.*)\)\s*\{([\s\S]*)\}$""").matchEntire(statement)
             if (conditional != null) {
                 val condition = compileNumericExpression(conditional.groupValues[1]) ?: return null
                 val nested = splitLoopStatements(conditional.groupValues[2]) ?: return null
