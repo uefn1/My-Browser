@@ -459,4 +459,12 @@ class BrowserScriptEnginePowerTest {
     }
 
 
+    @Test
+    fun hotFunctionCompilesUpToEightElseIfReturnArms() {
+        assertEquals(
+            "negative:zero:small:medium:large",
+            executeIntoBody("function classify(x) { if (x < 0) return 'negative'; else if (x === 0) return 'zero'; else if (x < 3) return 'small'; else if (x < 6) return 'medium'; else return 'large'; } classify(1); classify(2); classify(3); document.body.textContent = classify(-1) + ':' + classify(0) + ':' + classify(2) + ':' + classify(4) + ':' + classify(8);")
+        )
+    }
+
 }
