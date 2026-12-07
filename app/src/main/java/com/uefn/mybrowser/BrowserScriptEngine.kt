@@ -52,11 +52,13 @@ object BrowserScriptEngine {
     }
     private data class BranchArm(
         val condition: NumericProgram,
-        val result: NumericProgram
+        val result: NumericProgram,
+        var observedReturnType: String? = null
     )
     private data class BranchProgram(
         val arms: List<BranchArm>,
-        val fallback: NumericProgram
+        val fallback: NumericProgram,
+        var fallbackObservedReturnType: String? = null
     )
     // Compact control-flow bytecode for hot loops. Jump targets are instruction indices.
     private data class ControlFlowInstruction(val opcode: Int, val target: Int = -1)
@@ -1552,9 +1554,14 @@ object BrowserScriptEngine {
             }
             val result = executeNumericProgram(selected, function.closure, args)
             val resultType = typeOf(result)
-            val previousType = specialization.observedReturnType
-            if (previousType == null) specialization.observedReturnType = resultType
-            else if (previousType != resultType) specialization.returnTypeChanged = true
+            val selectedArm = parameterOnlyBranch.arms.firstOrNull { it.result === selected }
+            val previousType = if (selectedArm == null) parameterOnlyBranch.fallbackObservedReturnType else selectedArm.observedReturnType
+            if (previousType == null) {
+                if (selectedArm == null) parameterOnlyBranch.fallbackObservedReturnType = resultType
+                else selectedArm.observedReturnType = resultType
+            } else if (previousType != resultType) {
+                specialization.returnTypeChanged = true
+            }
             if (!specialization.returnTypeChanged) return result
             specialization.branchProgram = null
         }
@@ -1793,9 +1800,14 @@ object BrowserScriptEngine {
                 }
                 val result = executeNumericProgram(selected, local, args)
                 val resultType = typeOf(result)
-                val previousType = specialization.observedReturnType
-                if (previousType == null) specialization.observedReturnType = resultType
-                else if (previousType != resultType) specialization.returnTypeChanged = true
+                val selectedArm = branch.arms.firstOrNull { it.result === selected }
+                val previousType = if (selectedArm == null) branch.fallbackObservedReturnType else selectedArm.observedReturnType
+                if (previousType == null) {
+                    if (selectedArm == null) branch.fallbackObservedReturnType = resultType
+                    else selectedArm.observedReturnType = resultType
+                } else if (previousType != resultType) {
+                    specialization.returnTypeChanged = true
+                }
                 if (!specialization.returnTypeChanged) return result
                 specialization.branchProgram = null
             }
