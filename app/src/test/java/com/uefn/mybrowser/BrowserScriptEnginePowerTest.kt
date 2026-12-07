@@ -148,6 +148,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotBranchFunctionTracksReturnTypesIndependentlyPerArm() {
+        assertEquals(
+            "none:5.0",
+            executeIntoBody("function formatValue(x) { if (x > 0) return x + 1; else return 'none'; } formatValue(1); formatValue(2); formatValue(3); document.body.textContent = formatValue(-1) + ':' + formatValue(4);")
+        )
+    }
+
+    @Test
     fun hotBranchFunctionFallsBackToCallFrameForLiveClosureReads() {
         assertEquals(
             "low:high",
