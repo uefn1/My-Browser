@@ -148,6 +148,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotBranchFunctionFallsBackToCallFrameForLiveClosureReads() {
+        assertEquals(
+            "low:high",
+            executeIntoBody("var threshold = 3; function classify(x) { if (x > threshold) return 'high'; else return 'low'; } classify(1); classify(2); classify(4); threshold = 5; document.body.textContent = classify(4) + ':' + classify(6);")
+        )
+    }
+
+    @Test
     fun hotFunctionCompilesElseIfChainAndEvaluatesOnlySelectedArm() {
         assertEquals(
             "small:medium:large",
