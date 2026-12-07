@@ -17,6 +17,39 @@ import kotlin.math.pow
 object BrowserScriptEngine {
     private data class Token(val text: String, val kind: Int)
     private object Undefined
+
+    // Ordered JS object map with a structural version. Replacing an existing value
+    // leaves the shape intact; adding/removing a key invalidates cached shape metadata.
+    private class ShapeTrackedMap<K, V> : LinkedHashMap<K, V>() {
+        var shapeVersion: Int = 0
+            private set
+
+        override fun put(key: K, value: V): V? {
+            val existed = containsKey(key)
+            val previous = super.put(key, value)
+            if (!existed) shapeVersion++
+            return previous
+        }
+
+        override fun putAll(from: Map<out K, V>) {
+            from.forEach { (key, value) -> put(key, value) }
+        }
+
+        override fun remove(key: K): V? {
+            if (!containsKey(key)) return null
+            val previous = super.remove(key)
+            shapeVersion++
+            return previous
+        }
+
+        override fun clear() {
+            if (isNotEmpty()) {
+                super.clear()
+                shapeVersion++
+            }
+        }
+    }
+
     private class Environment(val parent: Environment? = null) {
         val values = linkedMapOf<String, Any?>()
         fun get(name: String): Any? {
@@ -990,7 +1023,7 @@ object BrowserScriptEngine {
                 }
             },
             "is" to NativeFunction { args -> strictEquals(args.getOrNull(0), args.getOrNull(1)) },
-            "create" to NativeFunction { linkedMapOf<String, Any?>() },
+            "create" to NativeFunction { ShapeTrackedMap<String, Any?>() },
             "freeze" to NativeFunction { it.firstOrNull() ?: Undefined },
             "seal" to NativeFunction { it.firstOrNull() ?: Undefined }
         )
@@ -1740,6 +1773,7 @@ object BrowserScriptEngine {
     private class Parser(private val tokens: List<Token>, private val environment: Environment) {
         private val propertyCaches = HashMap<Int, PropertyInlineCache>()
         private val objectShapes = IdentityHashMap<Map<*, *>, HiddenClassShape>()
+        private val objectShapeVersions = IdentityHashMap<Map<*, *>, Int>()
         private val internedShapes = HashMap<List<String>, HiddenClassShape>()
         private var nextShapeId = 1
         // Call-site-local polymorphic inline caches persist while this script's
@@ -2208,8 +2242,19 @@ object BrowserScriptEngine {
         // Intern object layouts into hidden-class-like shapes. A changed key layout
         // transitions the object to another shape; values are not part of the shape.
         private fun shapeFor(target: Map<*, *>): HiddenClassShape {
-            val keys = target.keys.mapNotNull { it as? String }
             val current = objectShapes[target]
+            if (target is ShapeTrackedMap<*, *>) {
+                val version = target.shapeVersion
+                if (current != null && objectShapeVersions[target] == version) return current
+                val keys = target.keys.mapNotNull { it as? String }
+                val shape = internedShapes.getOrPut(keys) {
+                    HiddenClassShape(nextShapeId++, keys, keys.withIndex().associate { it.value to it.index })
+                }
+                objectShapes[target] = shape
+                objectShapeVersions[target] = version
+                return shape
+            }
+            val keys = target.keys.mapNotNull { it as? String }
             if (current != null && current.keys == keys) return current
             val shape = internedShapes.getOrPut(keys) {
                 HiddenClassShape(nextShapeId++, keys, keys.withIndex().associate { it.value to it.index })
@@ -2529,7 +2574,7 @@ object BrowserScriptEngine {
                 return array
             }
             if (eat("{")) {
-                val objectValue = linkedMapOf<String, Any?>()
+                val objectValue = ShapeTrackedMap<String, Any?>()
                 if (!at("}")) {
                     do {
                         if (eat("...")) {
