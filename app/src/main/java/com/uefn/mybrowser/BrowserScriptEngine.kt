@@ -177,28 +177,27 @@ object BrowserScriptEngine {
         var pc = 0
         var iterations = 0
         while (pc in program.controlFlow.instructions.indices) {
-            when (val instruction = program.controlFlow.instructions[pc]) {
-                else -> when (instruction.opcode) {
-                    0 -> {
-                        if (!truthy(executeNumericProgram(program.condition, environment))) pc = instruction.target
-                        else pc++
-                    }
-                    1 -> {
-                        val body = program.body
-                        if (body != null) executeLoopBody(body, environment)
-                        else applyLoopUpdate(program, environment)
-                        pc++
-                    }
-                    2 -> {
-                        check(++iterations <= 10_000) { "Loop limit exceeded" }
-                        pc = instruction.target
-                    }
-                    3 -> {
-                        applyLoopUpdate(program, environment)
-                        pc++
-                    }
-                    else -> error("Invalid control-flow opcode: " + instruction.opcode)
+            val instruction = program.controlFlow.instructions[pc]
+            when (instruction.opcode) {
+                0 -> {
+                    if (!truthy(executeNumericProgram(program.condition, environment))) pc = instruction.target
+                    else pc++
                 }
+                1 -> {
+                    val body = program.body
+                    if (body != null) executeLoopBody(body, environment)
+                    else applyLoopUpdate(program, environment)
+                    pc++
+                }
+                2 -> {
+                    check(++iterations <= 10_000) { "Loop limit exceeded" }
+                    pc = instruction.target
+                }
+                3 -> {
+                    applyLoopUpdate(program, environment)
+                    pc++
+                }
+                else -> error("Invalid control-flow opcode: " + instruction.opcode)
             }
         }
     }
