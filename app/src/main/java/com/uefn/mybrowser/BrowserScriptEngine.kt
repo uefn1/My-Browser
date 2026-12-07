@@ -79,7 +79,8 @@ object BrowserScriptEngine {
         val opcode: Int = 0,
         val condition: NumericProgram? = null,
         var target: Int = -1,
-        val nestedLoop: LoopProgram? = null
+        val nestedLoop: LoopProgram? = null,
+        val sourceExpression: String? = null
     )
     private data class LoopBodyProgram(val operations: List<LoopBodyOperation>)
     private const val MAX_COMPILED_LOOP_BODY_OPERATIONS = 32
@@ -145,11 +146,22 @@ object BrowserScriptEngine {
             .matchEntire(statement) ?: return null
         val rightHandSide = assignment.groupValues[3]
         if (rightHandSide.contains('"') || rightHandSide.contains("'") || rightHandSide.contains('`')) return null
-        val expression = compileNumericExpression(rightHandSide) ?: return null
+        val expression = compileNumericExpression(rightHandSide)
+        val isDirectCall = Regex("""^[A-Za-z_$][\w$]*\s*\(""").containsMatchIn(rightHandSide)
+        if (expression == null && !isDirectCall) return null
         val operator = when (assignment.groupValues[2]) {
             "=" -> "="; "+=" -> "+"; "-=" -> "-"; "*=" -> "*"; "/=" -> "/"; else -> "%"
         }
-        return LoopBodyOperation(assignment.groupValues[1], expression, 0.0, operator)
+        return if (expression != null) {
+            LoopBodyOperation(assignment.groupValues[1], expression, 0.0, operator)
+        } else {
+            LoopBodyOperation(
+                variable = assignment.groupValues[1],
+                operator = operator,
+                opcode = 9,
+                sourceExpression = rightHandSide
+            )
+        }
     }
     private fun compileLoopBody(source: String): LoopBodyProgram? {
         val text = source.trim().removePrefix("{").removeSuffix("}").trim()
@@ -252,7 +264,7 @@ object BrowserScriptEngine {
             if (operation.opcode == 1 || operation.opcode == 2) {
                 operation.target = resolveTarget(operation.target)
                 if (operation.target !in 0..operations.size) return null
-            } else if (operation.opcode !in 0..8) {
+            } else if (operation.opcode !in 0..9) {
                 return null
             }
         }
@@ -321,6 +333,14 @@ object BrowserScriptEngine {
                 }
                 6 -> {
                     environment.set(operation.variable, executeNumericProgram(operation.expression ?: error("Missing for initializer"), environment))
+                    pc++
+                }
+                9 -> {
+                    val value = Parser(compile(operation.sourceExpression ?: error("Missing call expression")).tokens, environment)
+                        .evaluateExpressionForBytecode()
+                    val next = if (operation.operator == "=") value
+                        else binary(environment.get(operation.variable), operation.operator!!, value)
+                    environment.set(operation.variable, next)
                     pc++
                 }
                 else -> error("Invalid loop-body opcode: " + operation.opcode)
@@ -2098,6 +2118,11 @@ object BrowserScriptEngine {
             val parser = Parser(compile(source).tokens, env)
             return parser.resolve(parser.expression())
         }
+
+        // Execute a call-bearing expression from loop bytecode. User functions
+        // still pass through invokeUserFunction, so their per-signature feedback
+        // and optimized return tiers remain active.
+        fun evaluateExpressionForBytecode(): Any? = resolve(expression())
 
         private fun resolve(value: Any?): Any? {
             if (!evaluating) return Undefined
