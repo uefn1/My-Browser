@@ -273,6 +273,22 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun repeatedForLoopCompilesCompoundAssignmentBody() {
+        assertEquals(
+            "12.0",
+            executeIntoBody("var total = 0; for (var i = 1; i <= 3; i++) { total += i * 2; } total = 0; for (var i = 1; i <= 3; i++) { total += i * 2; } document.body.textContent = total;")
+        )
+    }
+
+    @Test
+    fun repeatedForLoopCompiledBodyPreservesTaggedStringAddition() {
+        assertEquals(
+            "012",
+            executeIntoBody("var output = ''; for (var i = 0; i < 3; i++) { output += i; } output = ''; for (var i = 0; i < 3; i++) { output += i; } document.body.textContent = output;")
+        )
+    }
+
+    @Test
     fun hotNumericExpressionFallsBackWhenVariableChangesType() {
         assertEquals("4.0", executeIntoBody("var x = 0; while (x < 4) { x++; if (x === 2) x = '2'; } document.body.textContent = x;"))
     }
