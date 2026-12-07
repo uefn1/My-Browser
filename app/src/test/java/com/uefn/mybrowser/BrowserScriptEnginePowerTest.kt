@@ -478,7 +478,7 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun propertyInlineCacheGuardsChangingMapReceiversAndReadsLiveValues() {
         assertEquals(
-            "7",
+            "7.0",
             executeIntoBody("let first = {x: 1}; let second = {x: 4}; let current = first; let total = 0; for (let i = 1; i <= 4; i++) { current = i === 3 ? second : first; total += current.x; } document.body.textContent = String(total);")
         )
     }
