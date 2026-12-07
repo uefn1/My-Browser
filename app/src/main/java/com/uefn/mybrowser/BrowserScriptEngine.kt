@@ -97,7 +97,7 @@ object BrowserScriptEngine {
         val rightHandSide = assignment.groupValues[3]
         // Keep string-literal assignment bodies on the interpreter path until
         // tagged string values are proven equivalent for every loop tier.
-        if ('"' in rightHandSide || '\\'' in rightHandSide) return null
+        if (rightHandSide.contains('"') || rightHandSide.contains("'")) return null
         val expression = compileNumericExpression(rightHandSide) ?: return null
         val operator = when (assignment.groupValues[2]) { "=" -> "="; "+=" -> "+"; "-=" -> "-"; "*=" -> "*"; "/=" -> "/"; else -> "%" }
         return LoopBodyProgram(assignment.groupValues[1], expression, 0.0, operator)
