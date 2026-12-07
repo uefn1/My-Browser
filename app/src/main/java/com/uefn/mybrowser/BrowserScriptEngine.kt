@@ -74,7 +74,8 @@ object BrowserScriptEngine {
         val variable: String,
         val expression: NumericProgram?,
         val step: Double,
-        val operator: String?
+        val operator: String?,
+        val condition: NumericProgram? = null
     )
     private data class LoopBodyProgram(val operations: List<LoopBodyOperation>)
     private data class LoopUpdateSource(
@@ -92,30 +93,77 @@ object BrowserScriptEngine {
         return LoopUpdateSource(compound.groupValues[1], compound.groupValues[3], 0.0,
             if (compound.groupValues[2] == "+=") "+" else "-")
     }
+    private fun splitLoopStatements(source: String): List<String>? {
+        val statements = mutableListOf<String>()
+        var start = 0
+        var parentheses = 0
+        var braces = 0
+        var brackets = 0
+        var quote: Char? = null
+        var escaped = false
+        for (index in source.indices) {
+            val ch = source[index]
+            if (quote != null) {
+                if (escaped) escaped = false
+                else if (ch == '\\\\') escaped = true
+                else if (ch == quote) quote = null
+                continue
+            }
+            if (ch == '\'' || ch == '"' || ch == '`') { quote = ch; continue }
+            when (ch) {
+                '(' -> parentheses++
+                ')' -> parentheses--
+                '{' -> braces++
+                '}' -> braces--
+                '[' -> brackets++
+                ']' -> brackets--
+                ';' -> if (parentheses == 0 && braces == 0 && brackets == 0) {
+                    source.substring(start, index).trim().takeIf { it.isNotEmpty() }?.let(statements::add)
+                    start = index + 1
+                }
+            }
+            if (parentheses < 0 || braces < 0 || brackets < 0) return null
+        }
+        if (parentheses != 0 || braces != 0 || brackets != 0 || quote != null) return null
+        source.substring(start).trim().takeIf { it.isNotEmpty() }?.let(statements::add)
+        return statements
+    }
+    private fun compileLoopOperation(statementSource: String, condition: NumericProgram? = null): LoopBodyOperation? {
+        val statement = statementSource.trim().removeSuffix(";").trim()
+        val update = parseLoopUpdate(statement)
+        if (update != null) {
+            val expression = update.expression?.let { compileNumericExpression(it) }
+            if (update.expression != null && expression == null) return null
+            return LoopBodyOperation(update.variable, expression, update.step, update.operator, condition)
+        }
+        val assignment = Regex("""^([A-Za-z_$][\\w$]*)\\s*(=|\\+=|-=|\\*=|/=|%=)\\s*(.+)$""")
+            .matchEntire(statement) ?: return null
+        val rightHandSide = assignment.groupValues[3]
+        // Keep literal strings and unsupported expressions on the interpreter path.
+        if (rightHandSide.contains('"') || rightHandSide.contains("'") || rightHandSide.contains('`')) return null
+        val expression = compileNumericExpression(rightHandSide) ?: return null
+        val operator = when (assignment.groupValues[2]) {
+            "=" -> "="; "+=" -> "+"; "-=" -> "-"; "*=" -> "*"; "/=" -> "/"; else -> "%"
+        }
+        return LoopBodyOperation(assignment.groupValues[1], expression, 0.0, operator, condition)
+    }
     private fun compileLoopBody(source: String): LoopBodyProgram? {
         val text = source.trim().removePrefix("{").removeSuffix("}").trim()
         if (text.isEmpty()) return null
-        val statements = text.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+        val statements = splitLoopStatements(text) ?: return null
         if (statements.isEmpty() || statements.size > 8) return null
         val operations = mutableListOf<LoopBodyOperation>()
         for (statement in statements) {
-            val update = parseLoopUpdate(statement)
-            if (update != null) {
-                val expression = update.expression?.let { compileNumericExpression(it) }
-                if (update.expression != null && expression == null) return null
-                operations += LoopBodyOperation(update.variable, expression, update.step, update.operator)
-                continue
+            val conditional = Regex("""^if\\s*\\((.*)\\)\\s*\\{([\\s\\S]*)\\}$""").matchEntire(statement)
+            if (conditional != null) {
+                val condition = compileNumericExpression(conditional.groupValues[1]) ?: return null
+                val nested = splitLoopStatements(conditional.groupValues[2]) ?: return null
+                if (nested.size != 1) return null
+                val operation = compileLoopOperation(nested.single(), condition) ?: return null
+                operations += operation
+            } else {
+                operations += compileLoopOperation(statement) ?: return null
             }
-            val assignment = Regex("""^([A-Za-z_$][\\w$]*)\\s*(=|\\+=|-=|\\*=|/=|%=)\\s*(.+)$""")
-                .matchEntire(statement) ?: return null
-            val rightHandSide = assignment.groupValues[3]
-            // Keep literal strings and unsupported expressions on the interpreter path.
-            if (rightHandSide.contains('"') || rightHandSide.contains("'")) return null
-            val expression = compileNumericExpression(rightHandSide) ?: return null
-            val operator = when (assignment.groupValues[2]) {
-                "=" -> "="; "+=" -> "+"; "-=" -> "-"; "*=" -> "*"; "/=" -> "/"; else -> "%"
-            }
-            operations += LoopBodyOperation(assignment.groupValues[1], expression, 0.0, operator)
         }
         return LoopBodyProgram(operations)
     }
@@ -155,6 +203,8 @@ object BrowserScriptEngine {
     }
     private fun executeLoopBody(body: LoopBodyProgram, environment: Environment) {
         for (operation in body.operations) {
+            if (operation.condition != null &&
+                !truthy(executeNumericProgram(operation.condition, environment))) continue
             val current = environment.get(operation.variable)
             val next = when {
                 operation.expression == null -> number(current) + operation.step
