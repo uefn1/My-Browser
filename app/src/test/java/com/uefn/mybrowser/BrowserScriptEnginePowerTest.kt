@@ -20,6 +20,22 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotNumericFunctionDeoptimizesWhenCapturedValueChangesType() {
+        assertEquals(
+            "value4",
+            executeIntoBody("let prefix = 1; function combine(value) { return prefix + value; } combine(1); combine(2); combine(3); prefix = 'value'; document.body.textContent = combine(4);")
+        )
+    }
+
+    @Test
+    fun numericFastPathPreservesArithmeticAndComparisonResults() {
+        assertEquals(
+            "45.0:true",
+            executeIntoBody("let total = 0; for (let i = 0; i < 10; i++) { total = total + i; } document.body.textContent = total + ':' + (total === 45);")
+        )
+    }
+
+    @Test
     fun unaryMinusHasLowerPrecedenceThanExponentiation() {
         assertEquals("-4.0", evaluateIntoBody("-2 ** 2"))
     }
