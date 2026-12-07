@@ -75,7 +75,8 @@ object BrowserScriptEngine {
         val expression: NumericProgram?,
         val step: Double,
         val operator: String?,
-        val condition: NumericProgram? = null
+        val condition: NumericProgram? = null,
+        val conditionNegated: Boolean = false
     )
     private data class LoopBodyProgram(val operations: List<LoopBodyOperation>)
     private data class LoopUpdateSource(
@@ -154,17 +155,28 @@ object BrowserScriptEngine {
         if (statements.isEmpty() || statements.size > 8) return null
         val operations = mutableListOf<LoopBodyOperation>()
         for (statement in statements) {
-            val conditional = Regex("""^if\s*\((.*)\)\s*\{([\s\S]*)\}$""").matchEntire(statement)
+            val conditional = Regex("""^if\s*\((.*?)\)\s*\{([\s\S]*?)\}\s*else\s*\{([\s\S]*)\}$""").matchEntire(statement)
             if (conditional != null) {
                 val condition = compileNumericExpression(conditional.groupValues[1]) ?: return null
-                val nested = splitLoopStatements(conditional.groupValues[2]) ?: return null
+                val yes = splitLoopStatements(conditional.groupValues[2]) ?: return null
+                val no = splitLoopStatements(conditional.groupValues[3]) ?: return null
+                if (yes.size != 1 || no.size != 1) return null
+                operations += compileLoopOperation(yes.single(), condition) ?: return null
+                val otherwise = compileLoopOperation(no.single(), condition) ?: return null
+                operations += otherwise.copy(conditionNegated = true)
+                continue
+            }
+            val singleBranch = Regex("""^if\s*\((.*?)\)\s*\{([\s\S]*)\}$""").matchEntire(statement)
+            if (singleBranch != null) {
+                val condition = compileNumericExpression(singleBranch.groupValues[1]) ?: return null
+                val nested = splitLoopStatements(singleBranch.groupValues[2]) ?: return null
                 if (nested.size != 1) return null
-                val operation = compileLoopOperation(nested.single(), condition) ?: return null
-                operations += operation
+                operations += compileLoopOperation(nested.single(), condition) ?: return null
             } else {
                 operations += compileLoopOperation(statement) ?: return null
             }
         }
+        if (operations.size > 8) return null
         return LoopBodyProgram(operations)
     }
     // mode: 0=while, 1=do-while, 2=for. The compiler patches explicit
@@ -203,8 +215,10 @@ object BrowserScriptEngine {
     }
     private fun executeLoopBody(body: LoopBodyProgram, environment: Environment) {
         for (operation in body.operations) {
-            if (operation.condition != null &&
-                !truthy(executeNumericProgram(operation.condition, environment))) continue
+            if (operation.condition != null) {
+                val matches = truthy(executeNumericProgram(operation.condition, environment))
+                if (matches == operation.conditionNegated) continue
+            }
             val current = environment.get(operation.variable)
             val next = when {
                 operation.expression == null -> number(current) + operation.step
