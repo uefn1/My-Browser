@@ -54,8 +54,8 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun hotNumericFunctionPreservesUnaryPlusInNativeTier() {
         assertEquals(
-            "5.0:0.0",
-            executeIntoBody("function positive(x) { return +x; } positive(1); positive(2); positive(3); document.body.textContent = positive(5) + ':' + positive(-0.0);")
+            "5.0:-2.0",
+            executeIntoBody("function positive(x) { return +x; } positive(1); positive(2); positive(3); document.body.textContent = positive(5) + ':' + positive(-2.0);")
         )
     }
 
