@@ -66,12 +66,13 @@ object BrowserScriptEngine {
         val updateOperator: String?,
         val body: LoopBodyProgram? = null
     )
-    private data class LoopBodyProgram(
+    private data class LoopBodyOperation(
         val variable: String,
         val expression: NumericProgram?,
         val step: Double,
         val operator: String?
     )
+    private data class LoopBodyProgram(val operations: List<LoopBodyOperation>)
     private data class LoopUpdateSource(
         val variable: String,
         val expression: String?,
@@ -88,22 +89,31 @@ object BrowserScriptEngine {
             if (compound.groupValues[2] == "+=") "+" else "-")
     }
     private fun compileLoopBody(source: String): LoopBodyProgram? {
-        val text = source.trim().removePrefix("{").removeSuffix("}").trim().removeSuffix(";").trim()
-        val update = parseLoopUpdate(text)
-        if (update != null) {
-            if (update.expression == null) return LoopBodyProgram(update.variable, null, update.step, null)
-            val expression = compileNumericExpression(update.expression) ?: return null
-            return LoopBodyProgram(update.variable, expression, 0.0, update.operator)
+        val text = source.trim().removePrefix("{").removeSuffix("}").trim()
+        if (text.isEmpty()) return null
+        val statements = text.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+        if (statements.isEmpty() || statements.size > 8) return null
+        val operations = mutableListOf<LoopBodyOperation>()
+        for (statement in statements) {
+            val update = parseLoopUpdate(statement)
+            if (update != null) {
+                val expression = update.expression?.let { compileNumericExpression(it) }
+                if (update.expression != null && expression == null) return null
+                operations += LoopBodyOperation(update.variable, expression, update.step, update.operator)
+                continue
+            }
+            val assignment = Regex("""^([A-Za-z_$][\\w$]*)\\s*(=|\\+=|-=|\\*=|/=|%=)\\s*(.+)$""")
+                .matchEntire(statement) ?: return null
+            val rightHandSide = assignment.groupValues[3]
+            // Keep literal strings and unsupported expressions on the interpreter path.
+            if (rightHandSide.contains('"') || rightHandSide.contains("'")) return null
+            val expression = compileNumericExpression(rightHandSide) ?: return null
+            val operator = when (assignment.groupValues[2]) {
+                "=" -> "="; "+=" -> "+"; "-=" -> "-"; "*=" -> "*"; "/=" -> "/"; else -> "%"
+            }
+            operations += LoopBodyOperation(assignment.groupValues[1], expression, 0.0, operator)
         }
-        val assignment = Regex("""^([A-Za-z_$][\w$]*)\s*(=|\+=|-=|\*=|/=|%=)\s*(.+)$""").matchEntire(text)
-            ?: return null
-        val rightHandSide = assignment.groupValues[3]
-        // Keep string-literal assignment bodies on the interpreter path until
-        // tagged string values are proven equivalent for every loop tier.
-        if (rightHandSide.contains('"') || rightHandSide.contains("'")) return null
-        val expression = compileNumericExpression(rightHandSide) ?: return null
-        val operator = when (assignment.groupValues[2]) { "=" -> "="; "+=" -> "+"; "-=" -> "-"; "*=" -> "*"; "/=" -> "/"; else -> "%" }
-        return LoopBodyProgram(assignment.groupValues[1], expression, 0.0, operator)
+        return LoopBodyProgram(operations)
     }
     private fun compileLoopProgram(conditionSource: String, update: LoopUpdateSource, bodySource: String? = null): LoopProgram? {
         val condition = compileNumericExpression(conditionSource) ?: return null
@@ -113,13 +123,15 @@ object BrowserScriptEngine {
         return LoopProgram(condition, update.variable, expression, update.step, update.operator, body)
     }
     private fun executeLoopBody(body: LoopBodyProgram, environment: Environment) {
-        val current = environment.get(body.variable)
-        val next = when {
-            body.expression == null -> number(current) + body.step
-            body.operator == "=" -> executeNumericProgram(body.expression, environment)
-            else -> binary(current, body.operator!!, executeNumericProgram(body.expression, environment))
+        for (operation in body.operations) {
+            val current = environment.get(operation.variable)
+            val next = when {
+                operation.expression == null -> number(current) + operation.step
+                operation.operator == "=" -> executeNumericProgram(operation.expression, environment)
+                else -> binary(current, operation.operator!!, executeNumericProgram(operation.expression, environment))
+            }
+            environment.set(operation.variable, next)
         }
-        environment.set(body.variable, next)
     }
     private fun applyLoopUpdate(program: LoopProgram, environment: Environment) {
         val current = environment.get(program.variable)
