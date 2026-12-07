@@ -46,8 +46,10 @@ uint32_t fcmpD(unsigned rn, unsigned rm) {
     return 0x1E602000u | ((rm & 31u) << 16) | ((rn & 31u) << 5);
 }
 uint32_t csetW(unsigned rd, unsigned condition) {
-    // CSET is the CSINC alias with both sources set to WZR and inverted condition.
-    return 0x1A800400u | (31u << 16) | ((condition & 15u) << 12) |
+    // CSET is CSINC Wd, WZR, WZR, invert(condition). ARM condition
+    // codes are paired, so toggling bit 0 selects the inverse condition.
+    const unsigned inverseCondition = (condition ^ 1u) & 15u;
+    return 0x1A800400u | (31u << 16) | (inverseCondition << 12) |
            (31u << 5) | (rd & 31u);
 }
 uint32_t ucvtfDFromW(unsigned rd, unsigned rn) {
