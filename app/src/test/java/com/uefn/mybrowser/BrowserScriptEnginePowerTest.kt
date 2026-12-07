@@ -281,6 +281,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun repeatedForLoopCompilesMultipleAssignmentStatements() {
+        assertEquals(
+            "18.0:6.0",
+            executeIntoBody("var total = 0; var product = 1; for (var i = 1; i <= 3; i++) { total += i; product *= 2; } total = 0; product = 1; for (var i = 1; i <= 3; i++) { total += i; product *= 2; } document.body.textContent = total + ':' + product;")
+        )
+    }
+
+    @Test
     fun repeatedForLoopCompilesCompoundAssignmentBody() {
         assertEquals(
             "12.0",
