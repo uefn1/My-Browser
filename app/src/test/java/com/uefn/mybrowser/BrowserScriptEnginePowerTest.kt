@@ -132,6 +132,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotFunctionCompilesElseIfChainAndEvaluatesOnlySelectedArm() {
+        assertEquals(
+            "small:medium:large",
+            executeIntoBody("function size(x) { if (x < 3) return 'small'; else if (x < 7) return 'medium'; else return 'large'; } size(1); size(2); size(8); document.body.textContent = size(2) + ':' + size(5) + ':' + size(9);")
+        )
+    }
+
+    @Test
     fun hotFunctionBranchingPreservesNumericReturnValues() {
         assertEquals(
             "11.0:19.0",
