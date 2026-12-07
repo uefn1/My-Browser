@@ -2562,9 +2562,41 @@ object BrowserScriptEngine {
         private fun tryInlineCall(entry: CallSiteEntry, arguments: List<Any?>): InlinedCallResult {
             val specialization = entry.function.specializations[entry.argumentSignature]
                 ?: return InlinedCallResult(false, Undefined)
+            if (specialization.returnTypeChanged) return InlinedCallResult(false, Undefined)
+
+            // Inline parameter-only branch bytecode as well as straight-line
+            // expressions. Every condition/result must be independent of the
+            // caller's lexical environment; otherwise keep the normal call frame.
+            val branch = specialization.branchProgram
+            if (branch != null) {
+                val programs = branch.arms.flatMap { listOf(it.condition, it.result) } + branch.fallback
+                if (programs.any { program -> program.instructions.any { it.opcode == 9 } }) {
+                    return InlinedCallResult(false, Undefined)
+                }
+                specialization.calls++
+                entry.inlineHits++
+                val selectedArm = branch.arms.firstOrNull {
+                    truthy(executeNumericProgram(it.condition, entry.function.closure, arguments))
+                }
+                val resultProgram = selectedArm?.result ?: branch.fallback
+                val result = executeNumericProgram(resultProgram, entry.function.closure, arguments)
+                val resultType = typeOf(result)
+                val previousType = if (selectedArm == null) branch.fallbackObservedReturnType
+                    else selectedArm.observedReturnType
+                if (previousType == null) {
+                    if (selectedArm == null) branch.fallbackObservedReturnType = resultType
+                    else selectedArm.observedReturnType = resultType
+                } else if (previousType != resultType) {
+                    specialization.returnTypeChanged = true
+                    specialization.branchProgram = null
+                }
+                return InlinedCallResult(true, result)
+            }
+
             val program = specialization.program ?: return InlinedCallResult(false, Undefined)
-            if (specialization.returnTypeChanged || specialization.expression == null ||
-                program.instructions.any { it.opcode == 9 }) return InlinedCallResult(false, Undefined)
+            if (specialization.expression == null || program.instructions.any { it.opcode == 9 }) {
+                return InlinedCallResult(false, Undefined)
+            }
             specialization.calls++
             entry.inlineHits++
             val result = executeNumericProgram(program, entry.function.closure, arguments)
