@@ -476,6 +476,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun hotParameterOnlyFunctionCanInlineAtGuardedCallSite() {
+        assertEquals(
+            "385.0",
+            executeIntoBody("function square(x) { return x * x; } let total = 0; total += square(1); total += square(2); total += square(3); total += square(4); total += square(5); total += square(6); total += square(7); total += square(8); total += square(9); total += square(10); document.body.textContent = String(total);")
+        )
+    }
+
+    @Test
     fun propertyInlineCacheGuardsChangingMapReceiversAndReadsLiveValues() {
         assertEquals(
             "7.0",

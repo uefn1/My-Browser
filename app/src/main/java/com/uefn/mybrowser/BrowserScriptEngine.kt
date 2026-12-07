@@ -467,7 +467,8 @@ object BrowserScriptEngine {
     private const val MAX_HOT_LOOPS = 128
     private data class CallSiteEntry(
         val function: FunctionValue,
-        val argumentSignature: String
+        val argumentSignature: String,
+        var inlineHits: Int = 0
     )
     private class CallSiteInlineCache {
         val entries = mutableListOf<CallSiteEntry>()
@@ -2553,6 +2554,30 @@ object BrowserScriptEngine {
             else -> throw IllegalStateException("TypeError: value is not callable")
         }
 
+        private data class InlinedCallResult(val inlined: Boolean, val value: Any?)
+
+        // Inline only a warmed, parameter-only numeric return body. The callee identity,
+        // argument type signature, and return type are all guarded; any mismatch falls
+        // back to the ordinary function path and invalidates this specialization.
+        private fun tryInlineCall(entry: CallSiteEntry, arguments: List<Any?>): InlinedCallResult {
+            val specialization = entry.function.specializations[entry.argumentSignature]
+                ?: return InlinedCallResult(false, Undefined)
+            val program = specialization.program ?: return InlinedCallResult(false, Undefined)
+            if (specialization.returnTypeChanged || specialization.expression == null ||
+                program.instructions.any { it.opcode == 9 }) return InlinedCallResult(false, Undefined)
+            specialization.calls++
+            entry.inlineHits++
+            val result = executeNumericProgram(program, entry.function.closure, arguments)
+            val resultType = typeOf(result)
+            val previousType = specialization.observedReturnType
+            if (previousType == null) specialization.observedReturnType = resultType
+            else if (previousType != resultType) {
+                specialization.returnTypeChanged = true
+                specialization.program = null
+            }
+            return InlinedCallResult(true, result)
+        }
+
         private fun callAtSite(function: Any?, arguments: List<Any?>, site: Int): Any? {
             if (function !is FunctionValue) return call(function, arguments)
             val cache = callSiteCaches.getOrPut(site) { CallSiteInlineCache() }
@@ -2562,8 +2587,10 @@ object BrowserScriptEngine {
                 it.function === function && it.argumentSignature == signature
             }
             if (cached != null) {
-                // Guard both callee identity and argument representation before
-                // bypassing generic callable dispatch.
+                // A warmed call site can execute the callee's parameter-only bytecode
+                // in the caller's dispatch path, skipping call-frame construction.
+                val inlined = tryInlineCall(cached, arguments)
+                if (inlined.inlined) return inlined.value
                 return invokeUserFunction(cached.function, arguments)
             }
             if (cache.entries.size < 4) {
