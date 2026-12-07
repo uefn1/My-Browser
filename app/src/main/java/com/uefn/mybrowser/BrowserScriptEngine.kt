@@ -70,12 +70,15 @@ object BrowserScriptEngine {
         val body: LoopBodyProgram? = null,
         val controlFlow: ControlFlowProgram
     )
+    // Loop-body bytecode: 0=assignment, 1=jump-if-false, 2=unconditional jump.
     private data class LoopBodyOperation(
-        val variable: String,
-        val expression: NumericProgram?,
-        val step: Double,
-        val operator: String?,
-        val guards: List<Pair<NumericProgram, Boolean>> = emptyList()
+        val variable: String = "",
+        val expression: NumericProgram? = null,
+        val step: Double = 0.0,
+        val operator: String? = null,
+        val opcode: Int = 0,
+        val condition: NumericProgram? = null,
+        var target: Int = -1
     )
     private data class LoopBodyProgram(val operations: List<LoopBodyOperation>)
     private const val MAX_COMPILED_LOOP_BODY_OPERATIONS = 32
@@ -129,27 +132,23 @@ object BrowserScriptEngine {
         source.substring(start).trim().takeIf { it.isNotEmpty() }?.let(statements::add)
         return statements
     }
-    private fun compileLoopOperation(
-        statementSource: String,
-        guards: List<Pair<NumericProgram, Boolean>> = emptyList()
-    ): LoopBodyOperation? {
+    private fun compileLoopOperation(statementSource: String): LoopBodyOperation? {
         val statement = statementSource.trim().removeSuffix(";").trim()
         val update = parseLoopUpdate(statement)
         if (update != null) {
             val expression = update.expression?.let { compileNumericExpression(it) }
             if (update.expression != null && expression == null) return null
-            return LoopBodyOperation(update.variable, expression, update.step, update.operator, guards)
+            return LoopBodyOperation(update.variable, expression, update.step, update.operator)
         }
         val assignment = Regex("""^([A-Za-z_$][\w$]*)\s*(=|\+=|-=|\*=|/=|%=)\s*(.+)$""")
             .matchEntire(statement) ?: return null
         val rightHandSide = assignment.groupValues[3]
-        // Keep literal strings and unsupported expressions on the interpreter path.
         if (rightHandSide.contains('"') || rightHandSide.contains("'") || rightHandSide.contains('`')) return null
         val expression = compileNumericExpression(rightHandSide) ?: return null
         val operator = when (assignment.groupValues[2]) {
             "=" -> "="; "+=" -> "+"; "-=" -> "-"; "*=" -> "*"; "/=" -> "/"; else -> "%"
         }
-        return LoopBodyOperation(assignment.groupValues[1], expression, 0.0, operator, guards)
+        return LoopBodyOperation(assignment.groupValues[1], expression, 0.0, operator)
     }
     private fun compileLoopBody(source: String): LoopBodyProgram? {
         val text = source.trim().removePrefix("{").removeSuffix("}").trim()
@@ -157,10 +156,7 @@ object BrowserScriptEngine {
         val statements = splitLoopStatements(text) ?: return null
         val operations = mutableListOf<LoopBodyOperation>()
 
-        fun compileStatements(
-            items: List<String>,
-            guards: List<Pair<NumericProgram, Boolean>>
-        ): Boolean {
+        fun compileStatements(items: List<String>): Boolean {
             for (statement in items) {
                 val conditional = Regex("""^if\s*\((.*?)\)\s*\{([\s\S]*?)\}\s*else\s*\{([\s\S]*)\}$""")
                     .matchEntire(statement)
@@ -169,8 +165,14 @@ object BrowserScriptEngine {
                     val yes = splitLoopStatements(conditional.groupValues[2]) ?: return false
                     val no = splitLoopStatements(conditional.groupValues[3]) ?: return false
                     if (yes.isEmpty() || no.isEmpty()) return false
-                    if (!compileStatements(yes, guards + (condition to false))) return false
-                    if (!compileStatements(no, guards + (condition to true))) return false
+                    val branch = operations.size
+                    operations += LoopBodyOperation(opcode = 1, condition = condition)
+                    if (!compileStatements(yes)) return false
+                    val jump = operations.size
+                    operations += LoopBodyOperation(opcode = 2)
+                    operations[branch].target = operations.size
+                    if (!compileStatements(no)) return false
+                    operations[jump].target = operations.size
                     continue
                 }
                 val singleBranch = Regex("""^if\s*\((.*?)\)\s*\{([\s\S]*)\}$""")
@@ -178,16 +180,20 @@ object BrowserScriptEngine {
                 if (singleBranch != null) {
                     val condition = compileNumericExpression(singleBranch.groupValues[1]) ?: return false
                     val nested = splitLoopStatements(singleBranch.groupValues[2]) ?: return false
-                    if (nested.isEmpty() || !compileStatements(nested, guards + (condition to false))) return false
+                    if (nested.isEmpty()) return false
+                    val branch = operations.size
+                    operations += LoopBodyOperation(opcode = 1, condition = condition)
+                    if (!compileStatements(nested)) return false
+                    operations[branch].target = operations.size
                     continue
                 }
-                operations += compileLoopOperation(statement, guards) ?: return false
+                operations += compileLoopOperation(statement) ?: return false
                 if (operations.size > MAX_COMPILED_LOOP_BODY_OPERATIONS) return false
             }
-            return true
+            return operations.size <= MAX_COMPILED_LOOP_BODY_OPERATIONS
         }
 
-        if (!compileStatements(statements, emptyList()) || operations.isEmpty()) return null
+        if (!compileStatements(statements) || operations.isEmpty()) return null
         return LoopBodyProgram(operations)
     }
     // mode: 0=while, 1=do-while, 2=for. The compiler patches explicit
@@ -225,17 +231,26 @@ object BrowserScriptEngine {
             ControlFlowProgram(instructions))
     }
     private fun executeLoopBody(body: LoopBodyProgram, environment: Environment) {
-        for (operation in body.operations) {
-            if (operation.guards.any { (condition, negate) ->
-                    truthy(executeNumericProgram(condition, environment)) == negate
-                }) continue
-            val current = environment.get(operation.variable)
-            val next = when {
-                operation.expression == null -> number(current) + operation.step
-                operation.operator == "=" -> executeNumericProgram(operation.expression, environment)
-                else -> binary(current, operation.operator!!, executeNumericProgram(operation.expression, environment))
+        var pc = 0
+        var steps = 0
+        while (pc in body.operations.indices) {
+            check(++steps <= MAX_COMPILED_LOOP_BODY_OPERATIONS * 10_000) { "Loop body bytecode limit exceeded" }
+            val operation = body.operations[pc]
+            when (operation.opcode) {
+                0 -> {
+                    val current = environment.get(operation.variable)
+                    val next = when {
+                        operation.expression == null -> number(current) + operation.step
+                        operation.operator == "=" -> executeNumericProgram(operation.expression, environment)
+                        else -> binary(current, operation.operator!!, executeNumericProgram(operation.expression, environment))
+                    }
+                    environment.set(operation.variable, next)
+                    pc++
+                }
+                1 -> if (!truthy(executeNumericProgram(operation.condition!!, environment))) pc = operation.target else pc++
+                2 -> pc = operation.target
+                else -> error("Invalid loop-body opcode: " + operation.opcode)
             }
-            environment.set(operation.variable, next)
         }
     }
     private fun applyLoopUpdate(program: LoopProgram, environment: Environment) {
