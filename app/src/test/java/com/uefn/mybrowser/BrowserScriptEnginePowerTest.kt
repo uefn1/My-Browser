@@ -308,4 +308,13 @@ class BrowserScriptEnginePowerTest {
     fun hotNumericExpressionFallsBackWhenVariableChangesType() {
         assertEquals("4.0", executeIntoBody("var x = 0; while (x < 4) { x++; if (x === 2) x = '2'; } document.body.textContent = x;"))
     }
+
+    @Test
+    fun repeatedForLoopCompilesConditionalBodyOperations() {
+        assertEquals(
+            "6.0:6.0",
+            executeIntoBody("var total = 0; var count = 0; for (var i = 0; i < 6; i++) { if (i % 2 === 0) { total += i; } count++; } total = 0; count = 0; for (var i = 0; i < 6; i++) { if (i % 2 === 0) { total += i; } count++; } document.body.textContent = total + ':' + count;")
+        )
+    }
+
 }
