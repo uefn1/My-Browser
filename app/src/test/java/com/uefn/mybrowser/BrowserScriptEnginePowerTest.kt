@@ -307,7 +307,7 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun repeatedForLoopCompilesBothIfElseBranches() {
         assertEquals(
-            "9.0:12.0",
+            "15.0:6.0",
             executeIntoBody("var total = 0; var count = 0; for (var i = 0; i < 6; i++) { if (i % 2 === 0) { total += i; } else { total += 3; } count++; } total = 0; count = 0; for (var i = 0; i < 6; i++) { if (i % 2 === 0) { total += i; } else { total += 3; } count++; } document.body.textContent = total + ':' + count;")
         )
     }
