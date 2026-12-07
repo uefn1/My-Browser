@@ -241,6 +241,38 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun repeatedWhileLoopTiersUpWithDecrementUpdate() {
+        assertEquals(
+            "0.0",
+            executeIntoBody("var i = 6; while (i > 0) { i--; } i = 6; while (i > 0) { i--; } document.body.textContent = i;")
+        )
+    }
+
+    @Test
+    fun repeatedDoWhileLoopTiersUpWithSubtractionUpdate() {
+        assertEquals(
+            "0.0",
+            executeIntoBody("var total = 6; do { total -= 2; } while (total > 0); total = 6; do { total -= 2; } while (total > 0); document.body.textContent = total;")
+        )
+    }
+
+    @Test
+    fun repeatedForLoopTiersUpWithDecrementUpdate() {
+        assertEquals(
+            "3.0",
+            executeIntoBody("var total = 0; for (var i = 3; i > 0; i--) { total++; } total = 0; for (var i = 3; i > 0; i--) { total++; } document.body.textContent = total;")
+        )
+    }
+
+    @Test
+    fun repeatedForLoopTiersUpWithSubtractionUpdate() {
+        assertEquals(
+            "3.0",
+            executeIntoBody("var total = 0; for (var i = 6; i > 0; i -= 2) { total++; } total = 0; for (var i = 6; i > 0; i -= 2) { total++; } document.body.textContent = total;")
+        )
+    }
+
+    @Test
     fun hotNumericExpressionFallsBackWhenVariableChangesType() {
         assertEquals("4.0", executeIntoBody("var x = 0; while (x < 4) { x++; if (x === 2) x = '2'; } document.body.textContent = x;"))
     }
