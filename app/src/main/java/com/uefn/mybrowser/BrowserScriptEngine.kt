@@ -1513,6 +1513,24 @@ object BrowserScriptEngine {
             iterator.next()
             iterator.remove()
         }
+        // A monomorphic parameter-only hot function can execute directly in
+        // the tagged-value VM. Such programs contain no lexical-load opcode,
+        // so allocating a fresh call Environment on every invocation is unnecessary.
+        val parameterOnlyProgram = specialization.program?.takeIf { program ->
+            !specialization.returnTypeChanged &&
+                specialization.expression != null &&
+                program.instructions.none { it.opcode == 9 }
+        }
+        if (parameterOnlyProgram != null) {
+            val result = executeNumericProgram(parameterOnlyProgram, function.closure, args)
+            val resultType = typeOf(result)
+            val previousType = specialization.observedReturnType
+            if (previousType == null) specialization.observedReturnType = resultType
+            else if (previousType != resultType) specialization.returnTypeChanged = true
+            if (!specialization.returnTypeChanged) return result
+            specialization.program = null
+        }
+
         val local = Environment(function.closure)
         local.values["this"] = thisValue
         function.parameters.forEachIndexed { index, name ->
