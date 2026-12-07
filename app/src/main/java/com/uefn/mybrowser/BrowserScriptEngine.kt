@@ -415,7 +415,12 @@ object BrowserScriptEngine {
     private class StyleValue(val element: DomElement)
     private class ClassListValue(val element: DomElement)
     private class Reference(val name: String)
-    private class PropertyReference(val target: Any?, val name: String)
+    private class PropertyReference(val target: Any?, val name: String, val site: Int)
+    private data class PropertyCacheEntry(val receiver: Map<*, *>, val name: String)
+    private class PropertyInlineCache {
+        val entries = mutableListOf<PropertyCacheEntry>()
+        var megamorphic = false
+    }
     private class ReturnSignal(val result: Any?) : RuntimeException()
     private class BreakSignal : RuntimeException()
     private class ContinueSignal : RuntimeException()
@@ -1730,6 +1735,7 @@ object BrowserScriptEngine {
     }
 
     private class Parser(private val tokens: List<Token>, private val environment: Environment) {
+        private val propertyCaches = HashMap<Int, PropertyInlineCache>()
         // Call-site-local polymorphic inline caches persist while this script's
         // Parser executes (including repeated calls inside loops).
         private val callSiteCaches = HashMap<Int, CallSiteInlineCache>()
@@ -2193,11 +2199,25 @@ object BrowserScriptEngine {
         // and optimized return tiers remain active.
         fun evaluateExpressionForBytecode(): Any? = resolve(expression())
 
+        // Map-property PIC: cache receiver identity and key, never the value.
+        // This preserves writes and additions while avoiding generic property dispatch.
+        private fun getPropertyAtSite(target: Any?, name: String, site: Int): Any? {
+            if (target !is Map<*, *>) return getProperty(target, name)
+            val cache = propertyCaches.getOrPut(site) { PropertyInlineCache() }
+            if (cache.megamorphic) return if (target.containsKey(name)) target[name] else Undefined
+            val hit = cache.entries.any { it.receiver === target && it.name == name }
+            if (!hit) {
+                if (cache.entries.size < 4) cache.entries += PropertyCacheEntry(target, name)
+                else { cache.entries.clear(); cache.megamorphic = true }
+            }
+            return if (target.containsKey(name)) target[name] else Undefined
+        }
+
         private fun resolve(value: Any?): Any? {
             if (!evaluating) return Undefined
             return when (value) {
                 is Reference -> environment.get(value.name)
-                is PropertyReference -> getProperty(value.target, value.name)
+                is PropertyReference -> getPropertyAtSite(value.target, value.name, value.site)
                 else -> value
             }
         }
@@ -2341,11 +2361,14 @@ object BrowserScriptEngine {
         private fun postfix(): Any? {
             var value = primary()
             while (true) when {
-                eat(".", "?.") -> value = PropertyReference(resolve(value), identifier())
+                eat(".", "?.") -> {
+                    val site = index - 1
+                    value = PropertyReference(resolve(value), identifier(), site)
+                }
                 eat("[") -> {
                     val key = string(resolve(expression()))
                     requireToken("]")
-                    value = PropertyReference(resolve(value), key)
+                    value = PropertyReference(resolve(value), key, index - 1)
                 }
                 eat("(") -> {
                     val callSiteId = index - 1
