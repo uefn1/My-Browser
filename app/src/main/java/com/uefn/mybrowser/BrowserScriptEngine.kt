@@ -162,7 +162,7 @@ object BrowserScriptEngine {
             guards: List<Pair<NumericProgram, Boolean>>
         ): Boolean {
             for (statement in items) {
-                val conditional = Regex("""^if\\s*\\((.*?)\\)\\s*\\{([\\s\\S]*?)\\}\\s*else\\s*\\{([\\s\\S]*)\\}$""")
+                val conditional = Regex("""^if\s*\((.*?)\)\s*\{([\s\S]*?)\}\s*else\s*\{([\s\S]*)\}$""")
                     .matchEntire(statement)
                 if (conditional != null) {
                     val condition = compileNumericExpression(conditional.groupValues[1]) ?: return false
@@ -173,7 +173,7 @@ object BrowserScriptEngine {
                     if (!compileStatements(no, guards + (condition to true))) return false
                     continue
                 }
-                val singleBranch = Regex("""^if\\s*\\((.*?)\\)\\s*\\{([\\s\\S]*)\\}$""")
+                val singleBranch = Regex("""^if\s*\((.*?)\)\s*\{([\s\S]*)\}$""")
                     .matchEntire(statement)
                 if (singleBranch != null) {
                     val condition = compileNumericExpression(singleBranch.groupValues[1]) ?: return false
