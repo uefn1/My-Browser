@@ -187,7 +187,11 @@ object BrowserScriptEngine {
                     operations[branch].target = operations.size
                     continue
                 }
-                operations += compileLoopOperation(statement) ?: return false
+                when (statement.trim()) {
+                    "break" -> operations += LoopBodyOperation(opcode = 3)
+                    "continue" -> operations += LoopBodyOperation(opcode = 4)
+                    else -> operations += compileLoopOperation(statement) ?: return false
+                }
                 if (operations.size > MAX_COMPILED_LOOP_BODY_OPERATIONS) return false
             }
             return operations.size <= MAX_COMPILED_LOOP_BODY_OPERATIONS
@@ -230,7 +234,8 @@ object BrowserScriptEngine {
         return LoopProgram(condition, update.variable, expression, update.step, update.operator, body,
             ControlFlowProgram(instructions))
     }
-    private fun executeLoopBody(body: LoopBodyProgram, environment: Environment) {
+    // Returns 0 for normal completion, 1 for break, and 2 for continue.
+    private fun executeLoopBody(body: LoopBodyProgram, environment: Environment): Int {
         var pc = 0
         var steps = 0
         while (pc in body.operations.indices) {
@@ -249,9 +254,12 @@ object BrowserScriptEngine {
                 }
                 1 -> if (!truthy(executeNumericProgram(operation.condition!!, environment))) pc = operation.target else pc++
                 2 -> pc = operation.target
+                3 -> return 1
+                4 -> return 2
                 else -> error("Invalid loop-body opcode: " + operation.opcode)
             }
         }
+        return 0
     }
     private fun applyLoopUpdate(program: LoopProgram, environment: Environment) {
         val current = environment.get(program.variable)
@@ -274,9 +282,15 @@ object BrowserScriptEngine {
                 }
                 1 -> {
                     val body = program.body
-                    if (body != null) executeLoopBody(body, environment)
-                    else applyLoopUpdate(program, environment)
-                    pc++
+                    if (body != null) {
+                        when (executeLoopBody(body, environment)) {
+                            1 -> pc = program.controlFlow.instructions.size
+                            else -> pc++
+                        }
+                    } else {
+                        applyLoopUpdate(program, environment)
+                        pc++
+                    }
                 }
                 2 -> {
                     check(++iterations <= 10_000) { "Loop limit exceeded" }
