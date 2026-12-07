@@ -105,7 +105,7 @@ object BrowserScriptEngine {
             val ch = source[index]
             if (quote != null) {
                 if (escaped) escaped = false
-                else if (ch == '\\\\') escaped = true
+                else if (ch == '\\') escaped = true
                 else if (ch == quote) quote = null
                 continue
             }
