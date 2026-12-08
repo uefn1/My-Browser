@@ -72,6 +72,8 @@ use_custom_libcxx = false
 v8_enable_sandbox = false
 symbol_level = 0
 v8_enable_i18n_support = false
+# Android standalone build does not package V8 Rust Temporal dependencies.
+v8_enable_temporal_support = false
 # Export self-contained static archives; thin archives reference object files
 # outside the archive and those files are not preserved by Actions artifacts.
 use_thin_archive = false
