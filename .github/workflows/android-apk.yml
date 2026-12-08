@@ -21,12 +21,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
       - name: Install Android NDK
-        run: sdkmanager 'ndk;27.2.12479018'
+        run: |
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export PATH="$ANDROID_HOME/cmdline-tools/16.0/bin:$PATH"
+          yes | sdkmanager --licenses
+          sdkmanager --install 'ndk;27.2.12479018'
       - name: Build official V8 source
         run: bash scripts/build-v8-android.sh
       - name: Verify V8 archives
