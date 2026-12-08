@@ -84,6 +84,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun nativeTierAcceptsDeepVirtualStacksForRightAssociativeExpressions() {
+        assertEquals(
+            "1.0",
+            executeIntoBody("function deep() { return 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1 ** 1; } deep(); deep(); deep(); document.body.textContent = deep();")
+        )
+    }
+
+    @Test
     fun unaryMinusHasLowerPrecedenceThanExponentiation() {
         assertEquals("-4.0", evaluateIntoBody("-2 ** 2"))
     }
