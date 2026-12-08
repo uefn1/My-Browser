@@ -28,7 +28,6 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
-    @Test
     fun nativeNumericTierPreservesNaNAsAValidNumericResult() {
         assertEquals(
             "true:NaN",
@@ -36,6 +35,7 @@ class BrowserScriptEnginePowerTest {
         )
     }
 
+    @Test
     fun nativeComparisonTierPreservesBooleanAndNaNSemantics() {
         assertEquals(
             "false:true:false:true",
