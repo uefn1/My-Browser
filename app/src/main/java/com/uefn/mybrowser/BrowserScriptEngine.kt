@@ -765,6 +765,33 @@ object BrowserScriptEngine {
                         }
                     }
                 }
+                // Algebraic identities that are exact for IEEE-754 Number values.
+                // Do not rewrite x + 0: it can change the sign of negative zero.
+                if (current.opcode == 4 || current.opcode == 5 || current.opcode == 7) {
+                    if (index >= 2) {
+                        val left = instructions[index - 2]
+                        val right = instructions[index - 1]
+                        val leftIsOne = left.opcode == 0 && left.operand == 1.0
+                        val rightIsOne = right.opcode == 0 && right.operand == 1.0
+                        val removableLeft = current.opcode == 4 && leftIsOne
+                        val removableRight = rightIsOne
+                        if (removableLeft || removableRight) {
+                            if (removableLeft) {
+                                // 1 * x -> x. Move the right expression into the left slot.
+                                instructions[index - 2] = right
+                                instructions.removeAt(index - 1)
+                                instructions.removeAt(index - 1)
+                            } else {
+                                // x * 1, x / 1 and x ** 1 -> x.
+                                instructions.removeAt(index - 1)
+                                instructions.removeAt(index - 1)
+                            }
+                            changed = true
+                            index = (index - 2).coerceAtLeast(0)
+                            continue
+                        }
+                    }
+                }
                 index++
             }
         } while (changed)

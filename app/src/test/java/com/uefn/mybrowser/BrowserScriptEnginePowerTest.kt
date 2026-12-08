@@ -338,6 +338,22 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun numericJitOptimizerEliminatesExactMultiplicativeIdentities() {
+        assertEquals(
+            "12.0:12.0:12.0",
+            executeIntoBody("function multiplyLeft(x) { return 1 * x; } function multiplyRight(x) { return x * 1; } function divideOne(x) { return x / 1; } multiplyLeft(12); multiplyRight(12); divideOne(12); document.body.textContent = multiplyLeft(12) + ':' + multiplyRight(12) + ':' + divideOne(12);")
+        )
+    }
+
+    @Test
+    fun numericJitOptimizerKeepsExponentIdentityAndNegativeZeroArithmetic() {
+        assertEquals(
+            "8.0:0.0",
+            executeIntoBody("function powerOne(x) { return x ** 1; } function multiplyOne(x) { return x * 1; } document.body.textContent = powerOne(8) + ':' + multiplyOne(-0);")
+        )
+    }
+
+    @Test
     fun hotNumericFunctionExecutesNestedExpressionWithReusableStack() {
         assertEquals(
             "86.0",
