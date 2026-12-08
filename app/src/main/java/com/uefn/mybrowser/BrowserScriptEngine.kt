@@ -822,11 +822,10 @@ object BrowserScriptEngine {
                     if (instruction.opcode == 1 && index == 0) return null
                 }
                 10, 11, 12, 13, 14, 15, 16, 17 -> {
-                    // Native comparisons are only safe as the final operation:
-                    // JS booleans are not interchangeable with numeric 0/1 in later arithmetic.
-                    if (index != program.instructions.lastIndex) return null
+                    // In the numeric-only tier, a comparison can feed later arithmetic:
+                    // JavaScript converts its Boolean result to 0/1 for numeric operators.
                     opcodes[index] = instruction.opcode
-                    resultIsBoolean = true
+                    if (index == program.instructions.lastIndex) resultIsBoolean = true
                 }
                 else -> return null
             }
