@@ -28,6 +28,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    @Test
+    fun nativeNumericTierPreservesNaNAsAValidNumericResult() {
+        assertEquals(
+            "true:NaN",
+            executeIntoBody("function ratio(x) { return x / x; } ratio(1); ratio(2); ratio(3); document.body.textContent = (ratio(0) !== ratio(0)) + ':' + (ratio(0) + '');")
+        )
+    }
+
     fun nativeComparisonTierPreservesBooleanAndNaNSemantics() {
         assertEquals(
             "false:true:false:true",

@@ -580,7 +580,7 @@ object BrowserScriptEngine {
             if (!available) return null
             return try {
                 val result = nativeRun(plan.opcodes, plan.operands, plan.constants, arguments)
-                if (result.isNaN()) null else if (plan.resultIsBoolean) result != 0.0 else result
+                if (plan.resultIsBoolean) result != 0.0 else result
             } catch (_: LinkageError) {
                 null
             }
