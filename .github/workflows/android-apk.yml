@@ -26,8 +26,6 @@ jobs:
       - name: Install Android NDK
         run: sdkmanager 'ndk;27.2.12479018'
       - name: Build official V8 source
-        env:
-          ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
         run: bash scripts/build-v8-android.sh
       - name: Verify V8 archives
         run: |
