@@ -11,14 +11,13 @@ android {
         applicationId 'com.uefn.mybrowser'
         minSdk 23
         targetSdk 35
-        versionCode 3
-        versionName '2.1.0-alpha2'
+        versionCode 4
+        versionName '2.2.0-stable'
     }
 
     buildTypes {
         release {
-            // Use the local debug key so CI produces an installable test APK.
-            // Replace with a private signing key before publishing a production app.
+            // CI debug signing is for sideload testing only.
             signingConfig signingConfigs.debug
             minifyEnabled true
             shrinkResources true
@@ -30,18 +29,8 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = '17' }
-
-    ndkVersion '27.2.12479018'
-    externalNativeBuild {
-        cmake {
-            path 'src/main/cpp/CMakeLists.txt'
-            version '3.22.1'
-        }
-    }
 }
 
 dependencies {
-    // JavaScript is executed by the repository-owned subset interpreter.
     testImplementation 'junit:junit:4.13.2'
 }
-
