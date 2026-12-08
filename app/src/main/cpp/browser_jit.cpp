@@ -30,31 +30,24 @@ constexpr size_t kMaxCachedPrograms = 128;
 
 #if defined(__aarch64__)
 uint32_t ldrD(unsigned rt, unsigned rn, unsigned index) {
-    // LDR D{rt}, [X{rn}, #(index * 8)]
     return 0xFD400000u | ((index & 0xFFFu) << 10) | ((rn & 31u) << 5) | (rt & 31u);
+}
+uint32_t strD(unsigned rt, unsigned rn, unsigned index) {
+    return 0xFD000000u | ((index & 0xFFFu) << 10) | ((rn & 31u) << 5) | (rt & 31u);
 }
 uint32_t fpBinary(uint32_t base, unsigned rd, unsigned rn, unsigned rm) {
     return base | ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
-}
-uint32_t fmovD(unsigned rd, unsigned rn) {
-    return 0x1E604000u | ((rn & 31u) << 5) | (rd & 31u);
-}
-uint32_t fnegD(unsigned rd, unsigned rn) {
-    return 0x1E614000u | ((rn & 31u) << 5) | (rd & 31u);
 }
 uint32_t fcmpD(unsigned rn, unsigned rm) {
     return 0x1E602000u | ((rm & 31u) << 16) | ((rn & 31u) << 5);
 }
 uint32_t fcmpDZero(unsigned rn) {
-    // FCMP Dn, #0.0; unordered is handled separately for JavaScript NaN falsiness.
     return 0x1E602008u | ((rn & 31u) << 5);
 }
 uint32_t orrW(unsigned rd, unsigned rn, unsigned rm) {
     return 0x2A000000u | ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
 }
 uint32_t csetW(unsigned rd, unsigned condition) {
-    // CSET is CSINC Wd, WZR, WZR, invert(condition). ARM condition
-    // codes are paired, so toggling bit 0 selects the inverse condition.
     const unsigned inverseCondition = (condition ^ 1u) & 15u;
     return 0x1A800400u | (31u << 16) | (inverseCondition << 12) |
            (31u << 5) | (rd & 31u);
@@ -62,10 +55,22 @@ uint32_t csetW(unsigned rd, unsigned condition) {
 uint32_t ucvtfDFromW(unsigned rd, unsigned rn) {
     return 0x1E230000u | ((rn & 31u) << 5) | (rd & 31u);
 }
-
+uint32_t strXSp(unsigned rt, unsigned byteOffset) {
+    return 0xF90003E0u | (((byteOffset / 8u) & 0xFFFu) << 10) | (rt & 31u);
+}
+uint32_t ldrXSp(unsigned rt, unsigned byteOffset) {
+    return 0xF94003E0u | (((byteOffset / 8u) & 0xFFFu) << 10) | (rt & 31u);
+}
+uint32_t movX(unsigned rd, unsigned rn) {
+    return 0xAA0003E0u | ((rn & 31u) << 16) | (rd & 31u);
+}
+uint32_t subSp(unsigned bytes) {
+    return 0xD10003FFu | ((bytes & 0xFFFu) << 10);
+}
+uint32_t addSp(unsigned bytes) {
+    return 0x910003FFu | ((bytes & 0xFFFu) << 10);
+}
 void emitMovAddress(std::vector<uint32_t>& words, unsigned rd, uintptr_t address) {
-    // MOVZ followed by three MOVK instructions materializes a full 64-bit
-    // process-local helper address without relying on a literal pool.
     words.push_back(0xD2800000u | (static_cast<uint32_t>(address & 0xFFFFu) << 5) | rd);
     words.push_back(0xF2A00000u | (static_cast<uint32_t>((address >> 16) & 0xFFFFu) << 5) | rd);
     words.push_back(0xF2C00000u | (static_cast<uint32_t>((address >> 32) & 0xFFFFu) << 5) | rd);
@@ -75,44 +80,60 @@ void emitMovAddress(std::vector<uint32_t>& words, unsigned rd, uintptr_t address
 std::shared_ptr<CompiledCode> compileProgram(
     const std::vector<jint>& opcodes,
     const std::vector<jint>& operands,
-    const std::vector<jdouble>& constants) {
-    if (opcodes.empty() || opcodes.size() != operands.size()) return nullptr;
+    const std::vector<jdouble>& constants,
+    jint stackCapacity) {
+    if (opcodes.empty() || opcodes.size() != operands.size() ||
+        stackCapacity < 1 || stackCapacity > 256) return nullptr;
+    const unsigned savedRegisterOffset = static_cast<unsigned>(stackCapacity) * 8u;
+    const unsigned frameBytes = (savedRegisterOffset + 16u + 15u) & ~15u;
+    if (frameBytes > 4095u) return nullptr;
+
     std::vector<uint32_t> words;
-    words.reserve(opcodes.size() + 1);
+    words.reserve(opcodes.size() * 8u + 16u);
+    words.push_back(subSp(frameBytes));
+    words.push_back(strXSp(19, savedRegisterOffset));
+    words.push_back(strXSp(20, savedRegisterOffset + 8u));
+    words.push_back(movX(19, 0));
+    words.push_back(movX(20, 1));
+
     int depth = 0;
+    auto loadSlot = [&words](unsigned slot, unsigned reg) {
+        words.push_back(ldrD(reg, 31, slot));
+    };
+    auto storeSlot = [&words](unsigned slot, unsigned reg) {
+        words.push_back(strD(reg, 31, slot));
+    };
+
     for (size_t i = 0; i < opcodes.size(); ++i) {
         const int op = opcodes[i];
         const int operand = operands[i];
         if (op == 0 || op == 21) {
-            if (depth >= 8 || operand < 0 || operand > 4095) return nullptr;
+            if (depth >= stackCapacity || operand < 0 || operand > 4095) return nullptr;
             if (op == 0 && static_cast<size_t>(operand) >= constants.size()) return nullptr;
-            words.push_back(ldrD(static_cast<unsigned>(depth), op == 0 ? 0u : 1u, static_cast<unsigned>(operand)));
+            words.push_back(ldrD(0, op == 0 ? 19u : 20u, static_cast<unsigned>(operand)));
+            storeSlot(static_cast<unsigned>(depth), 0);
             ++depth;
         } else if (op == 1 || op == 8) {
             if (depth < 1) return nullptr;
-            // Unary plus is an identity operation for this numeric-only tier.
             if (op == 1) {
-                words.push_back(fnegD(static_cast<unsigned>(depth - 1), static_cast<unsigned>(depth - 1)));
+                loadSlot(static_cast<unsigned>(depth - 1), 0);
+                words.push_back(0x1E614000u);
+                storeSlot(static_cast<unsigned>(depth - 1), 0);
             }
         } else if (op >= 2 && op <= 7) {
             if (depth < 2) return nullptr;
-            const unsigned left = static_cast<unsigned>(depth - 2);
-            const unsigned right = static_cast<unsigned>(depth - 1);
+            loadSlot(static_cast<unsigned>(depth - 2), 0);
+            loadSlot(static_cast<unsigned>(depth - 1), 1);
             if (op <= 5) {
                 uint32_t base = 0;
                 switch (op) {
-                    case 2: base = 0x1E602800u; break; // FADD Dd, Dn, Dm
-                    case 3: base = 0x1E603800u; break; // FSUB
-                    case 4: base = 0x1E600800u; break; // FMUL
-                    case 5: base = 0x1E601800u; break; // FDIV
+                    case 2: base = 0x1E602800u; break;
+                    case 3: base = 0x1E603800u; break;
+                    case 4: base = 0x1E600800u; break;
+                    case 5: base = 0x1E601800u; break;
                 }
-                words.push_back(fpBinary(base, left, left, right));
+                words.push_back(fpBinary(base, 0, 0, 1));
             } else {
-                // fmod/pow follow the platform's IEEE-754 math implementation.
-                // Restrict helper calls to a two-value stack: AAPCS64 permits
-                // the callee to clobber D0-D7, so no other live stack values
-                // may be held in caller-saved FP registers across the call.
-                if (depth != 2) return nullptr;
                 uintptr_t helper = 0;
                 if (op == 6) {
                     using Helper = double (*)(double, double);
@@ -122,48 +143,51 @@ std::shared_ptr<CompiledCode> compileProgram(
                     helper = reinterpret_cast<uintptr_t>(static_cast<Helper>(&std::pow));
                 }
                 emitMovAddress(words, 16, helper);
-                words.push_back(0xD63F0200u); // BLR X16; result is returned in D0
+                words.push_back(0xD63F0200u);
             }
+            storeSlot(static_cast<unsigned>(depth - 2), 0);
             --depth;
         } else if (op == 18) {
             if (depth < 1) return nullptr;
-            const unsigned value = static_cast<unsigned>(depth - 1);
-            // !Number is true for +0, -0 and NaN. FCMP sets VS for unordered NaN.
-            words.push_back(fcmpDZero(value));
-            words.push_back(csetW(9, 0));  // EQ: either signed zero
-            words.push_back(csetW(10, 6)); // VS: unordered (NaN)
+            loadSlot(static_cast<unsigned>(depth - 1), 0);
+            words.push_back(fcmpDZero(0));
+            words.push_back(csetW(9, 0));
+            words.push_back(csetW(10, 6));
             words.push_back(orrW(9, 9, 10));
-            words.push_back(ucvtfDFromW(value, 9));
+            words.push_back(ucvtfDFromW(0, 9));
+            storeSlot(static_cast<unsigned>(depth - 1), 0);
         } else if (op >= 10 && op <= 17) {
             if (depth < 2) return nullptr;
-            const unsigned left = static_cast<unsigned>(depth - 2);
-            const unsigned right = static_cast<unsigned>(depth - 1);
+            loadSlot(static_cast<unsigned>(depth - 2), 0);
+            loadSlot(static_cast<unsigned>(depth - 1), 1);
             unsigned condition = 0;
             bool reverse = false;
             switch (op) {
-                case 10: case 11: condition = 0; break;  // EQ
-                case 12: case 13: condition = 1; break;  // NE (also true for unordered/NaN)
-                case 14: condition = 12; break;          // GT
-                case 15: condition = 12; reverse = true; break; // LT = reversed GT
-                case 16: condition = 10; break;          // GE
-                case 17: condition = 10; reverse = true; break; // LE = reversed GE
+                case 10: case 11: condition = 0; break;
+                case 12: case 13: condition = 1; break;
+                case 14: condition = 12; break;
+                case 15: condition = 12; reverse = true; break;
+                case 16: condition = 10; break;
+                case 17: condition = 10; reverse = true; break;
                 default: return nullptr;
             }
-            words.push_back(fcmpD(reverse ? right : left, reverse ? left : right));
+            words.push_back(fcmpD(reverse ? 1u : 0u, reverse ? 0u : 1u));
             words.push_back(csetW(9, condition));
-            words.push_back(ucvtfDFromW(left, 9));
+            words.push_back(ucvtfDFromW(0, 9));
+            storeSlot(static_cast<unsigned>(depth - 2), 0);
             --depth;
         } else {
             return nullptr;
         }
+        if (depth < 0 || depth > stackCapacity) return nullptr;
     }
-    if (depth != 1) return nullptr;
-    if (words.empty()) return nullptr;
-    if (words.size() > 4095) return nullptr;
-    if (words[0] != 0 && depth == 1) {
-        // D0 is the ABI return register; move the result when needed.
-    }
-    words.push_back(0xD65F03C0u); // RET
+    if (depth != 1 || words.size() > 16380u) return nullptr;
+    loadSlot(0, 0);
+    words.push_back(ldrXSp(19, savedRegisterOffset));
+    words.push_back(ldrXSp(20, savedRegisterOffset + 8u));
+    words.push_back(addSp(frameBytes));
+    words.push_back(0xD65F03C0u);
+
     const long pageSize = sysconf(_SC_PAGESIZE);
     if (pageSize <= 0) return nullptr;
     const size_t bytes = words.size() * sizeof(uint32_t);
