@@ -135,7 +135,7 @@ std::shared_ptr<CompiledCode> compileProgram(
             words.push_back(orrW(9, 9, 10));
             words.push_back(ucvtfDFromW(value, 9));
         } else if (op >= 10 && op <= 17) {
-            if (depth < 2 || i + 1 != opcodes.size()) return nullptr;
+            if (depth < 2) return nullptr;
             const unsigned left = static_cast<unsigned>(depth - 2);
             const unsigned right = static_cast<unsigned>(depth - 1);
             unsigned condition = 0;
