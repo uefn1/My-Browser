@@ -36,6 +36,14 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun nativeComparisonResultsCanFeedFollowingNumericOperations() {
+        assertEquals(
+            "14.0:1.0",
+            executeIntoBody("function score(x) { return (x > 2) * 10 + x; } score(1); score(2); score(3); document.body.textContent = score(4) + ':' + score(1);")
+        )
+    }
+
+    @Test
     fun numericFastPathRecoversAfterTaggedTypeFallback() {
         assertEquals(
             "3.0:1.0joined:6.0",
