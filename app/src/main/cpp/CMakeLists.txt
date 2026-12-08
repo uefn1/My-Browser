@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(browserjit LANGUAGES CXX)
 add_library(browserjit SHARED browser_jit.cpp v8_runtime.cpp)
-target_compile_features(browserjit PRIVATE cxx_std_17)
+target_compile_features(browserjit PRIVATE cxx_std_20)
 target_compile_options(browserjit PRIVATE -O2 -fvisibility=hidden -Wall -Wextra)
 set(V8_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/v8/${ANDROID_ABI}")
 set(V8_INCLUDE "${V8_ROOT}/include")
