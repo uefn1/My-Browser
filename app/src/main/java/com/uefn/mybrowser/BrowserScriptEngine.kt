@@ -559,7 +559,8 @@ object BrowserScriptEngine {
         val operands: IntArray,
         val constants: DoubleArray,
         val maxArgumentIndex: Int,
-        val resultIsBoolean: Boolean
+        val resultIsBoolean: Boolean,
+        val maxStackDepth: Int
     )
     private object BrowserNativeJit {
         val available: Boolean = try {
@@ -573,13 +574,14 @@ object BrowserScriptEngine {
             opcodes: IntArray,
             operands: IntArray,
             constants: DoubleArray,
-            arguments: DoubleArray
+            arguments: DoubleArray,
+            maxStackDepth: Int
         ): Double
 
         fun execute(plan: NativeNumericPlan, arguments: DoubleArray): Any? {
             if (!available) return null
             return try {
-                val result = nativeRun(plan.opcodes, plan.operands, plan.constants, arguments)
+                val result = nativeRun(plan.opcodes, plan.operands, plan.constants, arguments, plan.maxStackDepth)
                 if (plan.resultIsBoolean) result != 0.0 else result
             } catch (_: LinkageError) {
                 null
@@ -795,7 +797,7 @@ object BrowserScriptEngine {
     }
 
     private fun prepareNativeNumericPlan(program: NumericProgram): NativeNumericPlan? {
-        if (program.instructions.size < 3 || program.maxStackDepth !in 1..8) return null
+        if (program.instructions.size < 3 || program.maxStackDepth !in 1..256) return null
         val opcodes = IntArray(program.instructions.size)
         val operands = IntArray(program.instructions.size)
         val constants = mutableListOf<Double>()
@@ -832,7 +834,7 @@ object BrowserScriptEngine {
         }
         resultIsBoolean = program.instructions.lastOrNull()?.opcode == 18 ||
             program.instructions.lastOrNull()?.opcode in 10..17
-        return NativeNumericPlan(opcodes, operands, constants.toDoubleArray(), maxArgumentIndex, resultIsBoolean)
+        return NativeNumericPlan(opcodes, operands, constants.toDoubleArray(), maxArgumentIndex, resultIsBoolean, program.maxStackDepth)
     }
 
     private fun executeNumericProgram(program: NumericProgram, environment: Environment, arguments: List<Any?> = emptyList()): Any? {

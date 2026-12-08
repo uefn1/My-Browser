@@ -206,7 +206,7 @@ std::string makeKey(const std::vector<jint>& opcodes,
 std::shared_ptr<CompiledCode> getOrCompile(
     const std::vector<jint>& opcodes,
     const std::vector<jint>& operands,
-    const std::vector<jdouble>& constants) {
+    const std::vector<jdouble>& constants, jint stackCapacity) {
 #if defined(__aarch64__)
     const std::string key = makeKey(opcodes, operands, constants);
     std::lock_guard<std::mutex> lock(cacheMutex);
@@ -216,7 +216,7 @@ std::shared_ptr<CompiledCode> getOrCompile(
         cacheOrder.push_front(key);
         return found->second;
     }
-    auto compiled = compileProgram(opcodes, operands, constants);
+    auto compiled = compileProgram(opcodes, operands, constants, stackCapacity);
     if (!compiled) return nullptr;
     codeCache.emplace(key, compiled);
     cacheOrder.push_front(key);
@@ -227,7 +227,7 @@ std::shared_ptr<CompiledCode> getOrCompile(
     }
     return compiled;
 #else
-    (void)opcodes; (void)operands; (void)constants;
+    (void)opcodes; (void)operands; (void)constants; (void)stackCapacity;
     return nullptr;
 #endif
 }
@@ -237,7 +237,7 @@ extern "C" JNIEXPORT jdouble JNICALL
 Java_com_uefn_mybrowser_BrowserScriptEngine_00024BrowserNativeJit_nativeRun(
     JNIEnv* env, jclass,
     jintArray opcodeArray, jintArray operandArray,
-    jdoubleArray constantArray, jdoubleArray argumentArray) {
+    jdoubleArray constantArray, jdoubleArray argumentArray, jint stackCapacity) {
 #if defined(__aarch64__)
     if (!opcodeArray || !operandArray || !constantArray || !argumentArray) return NAN;
     const jsize count = env->GetArrayLength(opcodeArray);
@@ -253,12 +253,12 @@ Java_com_uefn_mybrowser_BrowserScriptEngine_00024BrowserNativeJit_nativeRun(
     if (constantCount) env->GetDoubleArrayRegion(constantArray, 0, constantCount, constants.data());
     if (argumentCount) env->GetDoubleArrayRegion(argumentArray, 0, argumentCount, arguments.data());
     if (env->ExceptionCheck()) return NAN;
-    auto code = getOrCompile(opcodes, operands, constants);
+    auto code = getOrCompile(opcodes, operands, constants, stackCapacity);
     if (!code || !code->entry) return NAN;
     return code->entry(constants.empty() ? nullptr : constants.data(),
                        arguments.empty() ? nullptr : arguments.data());
 #else
-    (void)env; (void)opcodeArray; (void)operandArray; (void)constantArray; (void)argumentArray;
+    (void)env; (void)opcodeArray; (void)operandArray; (void)constantArray; (void)argumentArray; (void)stackCapacity;
     return NAN;
 #endif
 }
