@@ -72,6 +72,9 @@ use_custom_libcxx = false
 v8_enable_sandbox = false
 symbol_level = 0
 v8_enable_i18n_support = false
+# Export self-contained static archives; thin archives reference object files
+# outside the archive and those files are not preserved by Actions artifacts.
+use_thin_archive = false
 android_ndk_root = \"$NDK_ROOT\"
 "
 ninja -C "$OUT" v8_monolith v8_libplatform v8_libbase
