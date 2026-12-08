@@ -25,6 +25,16 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: 'ndk;27.2.12479018'
+      - name: Locate Android NDK
+        run: |
+          NDK_DIR="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          if [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(find "$ANDROID_SDK_ROOT" -maxdepth 4 -type f -name source.properties -path '*/ndk/*' -printf '%h\n' | sort -V | tail -n 1)"
+          fi
+          test -n "$NDK_DIR"
+          test -d "$NDK_DIR"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using Android NDK: $NDK_DIR"
       - name: Build official V8 source
         run: bash scripts/build-v8-android.sh
       - name: Verify V8 archives
