@@ -85,7 +85,7 @@ std::shared_ptr<CompiledCode> compileProgram(
     if (opcodes.empty() || opcodes.size() != operands.size() ||
         stackCapacity < 1 || stackCapacity > 256) return nullptr;
     const unsigned savedRegisterOffset = static_cast<unsigned>(stackCapacity) * 8u;
-    const unsigned frameBytes = (savedRegisterOffset + 16u + 15u) & ~15u;
+    const unsigned frameBytes = (savedRegisterOffset + 24u + 15u) & ~15u;
     if (frameBytes > 4095u) return nullptr;
 
     std::vector<uint32_t> words;
@@ -93,6 +93,7 @@ std::shared_ptr<CompiledCode> compileProgram(
     words.push_back(subSp(frameBytes));
     words.push_back(strXSp(19, savedRegisterOffset));
     words.push_back(strXSp(20, savedRegisterOffset + 8u));
+    words.push_back(strXSp(30, savedRegisterOffset + 16u)); // BLR overwrites the link register
     words.push_back(movX(19, 0));
     words.push_back(movX(20, 1));
 
@@ -185,6 +186,7 @@ std::shared_ptr<CompiledCode> compileProgram(
     loadSlot(0, 0);
     words.push_back(ldrXSp(19, savedRegisterOffset));
     words.push_back(ldrXSp(20, savedRegisterOffset + 8u));
+    words.push_back(ldrXSp(30, savedRegisterOffset + 16u));
     words.push_back(addSp(frameBytes));
     words.push_back(0xD65F03C0u);
 
