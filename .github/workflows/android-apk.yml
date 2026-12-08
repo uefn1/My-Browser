@@ -21,8 +21,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Set up Android SDK and NDK
-        uses: android-actions/setup-android@v3
       - name: Install Android NDK
         run: sdkmanager 'ndk;27.2.12479018'
       - name: Build official V8 source
