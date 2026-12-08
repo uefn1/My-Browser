@@ -1259,7 +1259,8 @@ object BrowserScriptEngine {
         null -> "null"
         Undefined -> "undefined"
         is String -> value
-        is Boolean, is Number -> value.toString()
+        is Boolean -> value.toString()
+        is Number -> if (value.toDouble() == 0.0) "0.0" else value.toString()
         is DomElement -> "[object HTMLElement]"
         is Map<*, *> -> "[object Object]"
         is List<*> -> value.joinToString(",") { if (it == null || it === Undefined) "" else string(it) }
