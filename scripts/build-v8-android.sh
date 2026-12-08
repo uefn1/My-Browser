@@ -37,6 +37,7 @@ v8_target_cpu = \"arm64\"
 is_debug = false
 is_component_build = false
 v8_monolithic = true
+v8_monolithic_for_shared_library = true
 v8_use_external_startup_data = false
 use_custom_libcxx = false
 v8_enable_sandbox = false
