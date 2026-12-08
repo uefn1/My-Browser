@@ -54,6 +54,8 @@ jobs:
           test -s app/src/main/cpp/v8/arm64-v8a/include/v8.h
           cat app/src/main/cpp/v8/arm64-v8a/V8_REVISION
       - name: Upload Google V8 ARM64 libraries
+        id: upload-v8-artifact
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: google-v8-android-arm64
@@ -61,6 +63,16 @@ jobs:
           if-no-files-found: error
           retention-days: 2
           compression-level: 0
+      - name: Retry V8 artifact upload if transient upload fails
+        if: steps.upload-v8-artifact.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: google-v8-android-arm64
+          path: app/src/main/cpp/v8/arm64-v8a/
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+          overwrite: true
 
   build:
     name: Test and package browser APK
