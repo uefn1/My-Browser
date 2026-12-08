@@ -54,8 +54,8 @@ class BrowserScriptEnginePowerTest {
     @Test
     fun hotNumericFunctionCompilesLogicalNotForNumericInputs() {
         assertEquals(
-            "true:false:false",
-            executeIntoBody("function invert(x) { return !(x * x); } invert(1); invert(2); invert(3); document.body.textContent = invert(0) + ':' + invert(2) + ':' + invert(-3);")
+            "true:true:true:false",
+            executeIntoBody("function invert(x) { return !(x * x); } invert(1); invert(2); invert(3); document.body.textContent = invert(0) + ':' + invert(-0) + ':' + invert(NaN) + ':' + invert(2);")
         )
     }
 
