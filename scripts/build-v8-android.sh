@@ -82,7 +82,28 @@ ninja -C "$OUT" v8_monolith v8_libplatform v8_libbase
 DEST="$ROOT/app/src/main/cpp/v8/arm64-v8a"
 mkdir -p "$DEST/include" "$ROOT/app/src/main/assets/licenses"
 cp -a "$CHECKOUT/include/." "$DEST/include/"
-cp "$OUT/obj/libv8_monolith.a" "$OUT/obj/libv8_libplatform.a" "$OUT/obj/libv8_libbase.a" "$DEST/"
+# V8's POSIX static libraries are thin archives. Convert them to regular
+# self-contained archives before crossing the GitHub Actions artifact boundary.
+LLVM_AR="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+for lib in libv8_monolith.a libv8_libplatform.a libv8_libbase.a; do
+  (
+    cd "$OUT/obj"
+    rm -f "$DEST/$lib"
+    "$LLVM_AR" -M <<MRI
+CREATE $DEST/$lib
+ADDLIB $OUT/obj/$lib
+SAVE
+END
+MRI
+  )
+  test -s "$DEST/$lib"
+  # A regular archive begins with !<arch>; a thin archive begins with !<thin>.
+  magic="$(head -c 8 "$DEST/$lib")"
+  if [[ "$magic" != '!<arch>' ]]; then
+    echo "Failed to create a self-contained archive: $lib ($magic)" >&2
+    exit 1
+  fi
+done
 cp "$CHECKOUT/LICENSE" "$ROOT/app/src/main/assets/licenses/V8-LICENSE"
 git -C "$CHECKOUT" rev-parse HEAD > "$DEST/V8_REVISION"
 echo "V8 Android ARM64 archives staged at $DEST"
