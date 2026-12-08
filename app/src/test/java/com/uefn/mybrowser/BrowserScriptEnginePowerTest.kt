@@ -52,7 +52,6 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
-    @Test
     fun hotNumericFunctionCompilesLogicalNotForNumericInputs() {
         assertEquals(
             "true:false:false",
@@ -60,6 +59,7 @@ class BrowserScriptEnginePowerTest {
         )
     }
 
+    @Test
     fun hotNumericFunctionPreservesUnaryPlusInNativeTier() {
         assertEquals(
             "5.0:-2.0",
