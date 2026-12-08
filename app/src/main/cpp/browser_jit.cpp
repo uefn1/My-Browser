@@ -16,6 +16,7 @@ namespace {
 struct CompiledCode {
     void* memory = MAP_FAILED;
     size_t allocation = 0;
+    std::vector<jdouble> constants;
     using Entry = double (*)(const double*, const double*);
     Entry entry = nullptr;
     ~CompiledCode() {
@@ -383,6 +384,7 @@ std::shared_ptr<CompiledCode> compileProgram(
     auto result = std::make_shared<CompiledCode>();
     result->memory = memory;
     result->allocation = allocation;
+    result->constants = codeConstants;
     result->entry = reinterpret_cast<CompiledCode::Entry>(memory);
     return result;
 }
@@ -458,7 +460,7 @@ Java_com_uefn_mybrowser_BrowserScriptEngine_00024BrowserNativeJit_nativeRun(
     if (env->ExceptionCheck()) return NAN;
     auto code = getOrCompile(opcodes, operands, constants, stackCapacity);
     if (!code || !code->entry) return NAN;
-    return code->entry(constants.empty() ? nullptr : constants.data(),
+    return code->entry(code->constants.empty() ? nullptr : code->constants.data(),
                        arguments.empty() ? nullptr : arguments.data());
 #else
     (void)env; (void)opcodeArray; (void)operandArray; (void)constantArray; (void)argumentArray; (void)stackCapacity;
