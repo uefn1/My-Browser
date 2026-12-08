@@ -87,6 +87,151 @@ void emitMovAddress(std::vector<uint32_t>& words, unsigned rd, uintptr_t address
     words.push_back(0xF2E00000u | (static_cast<uint32_t>((address >> 48) & 0xFFFFu) << 5) | rd);
 }
 
+struct NativeInstruction {
+    jint opcode = 0;
+    jint operand = 0;
+    jdouble constant = 0.0;
+};
+struct NativeExpression {
+    bool isConstant = false;
+    jdouble constant = 0.0;
+    std::vector<NativeInstruction> instructions;
+};
+
+bool numericTruthy(jdouble value) {
+    return value != 0.0 && !std::isnan(value);
+}
+
+bool foldUnary(jint opcode, jdouble input, jdouble& output) {
+    switch (opcode) {
+        case 1: output = -input; return true;
+        case 8: output = input; return true;
+        case 18: output = numericTruthy(input) ? 0.0 : 1.0; return true;
+        default: return false;
+    }
+}
+
+bool foldBinary(jint opcode, jdouble left, jdouble right, jdouble& output) {
+    switch (opcode) {
+        case 2: output = left + right; return true;
+        case 3: output = left - right; return true;
+        case 4: output = left * right; return true;
+        case 5: output = left / right; return true;
+        case 6: output = std::fmod(left, right); return true;
+        case 7: output = std::pow(left, right); return true;
+        case 10: case 11: output = left == right ? 1.0 : 0.0; return true;
+        case 12: case 13: output = left != right ? 1.0 : 0.0; return true;
+        case 14: output = left > right ? 1.0 : 0.0; return true;
+        case 15: output = left < right ? 1.0 : 0.0; return true;
+        case 16: output = left >= right ? 1.0 : 0.0; return true;
+        case 17: output = left <= right ? 1.0 : 0.0; return true;
+        case 19: output = numericTruthy(left) ? right : left; return true;
+        case 20: output = numericTruthy(left) ? left : right; return true;
+        default: return false;
+    }
+}
+
+// A conservative postfix optimizer. It folds only literal-only subtrees;
+// expressions containing parameters retain their original evaluation order.
+bool optimizeNativeProgram(
+    const std::vector<jint>& opcodes,
+    const std::vector<jint>& operands,
+    const std::vector<jdouble>& constants,
+    std::vector<jint>& optimizedOpcodes,
+    std::vector<jint>& optimizedOperands,
+    std::vector<jdouble>& optimizedConstants) {
+    if (opcodes.empty() || opcodes.size() != operands.size()) return false;
+    std::vector<NativeExpression> stack;
+    stack.reserve(opcodes.size());
+
+    for (size_t index = 0; index < opcodes.size(); ++index) {
+        const jint opcode = opcodes[index];
+        const jint operand = operands[index];
+        if (opcode == 0) {
+            if (operand < 0 || static_cast<size_t>(operand) >= constants.size()) return false;
+            NativeExpression value;
+            value.isConstant = true;
+            value.constant = constants[static_cast<size_t>(operand)];
+            stack.push_back(std::move(value));
+            continue;
+        }
+        if (opcode == 21) {
+            if (operand < 0 || operand > 4095) return false;
+            NativeExpression value;
+            value.instructions.push_back({21, operand, 0.0});
+            stack.push_back(std::move(value));
+            continue;
+        }
+        if (opcode == 1 || opcode == 8 || opcode == 18) {
+            if (stack.empty()) return false;
+            NativeExpression value = std::move(stack.back());
+            stack.pop_back();
+            if (value.isConstant) {
+                jdouble folded = 0.0;
+                if (!foldUnary(opcode, value.constant, folded)) return false;
+                value.constant = folded;
+            } else {
+                value.instructions.push_back({opcode, 0, 0.0});
+            }
+            stack.push_back(std::move(value));
+            continue;
+        }
+        if ((opcode >= 2 && opcode <= 7) || (opcode >= 10 && opcode <= 17) ||
+            opcode == 19 || opcode == 20) {
+            if (stack.size() < 2) return false;
+            NativeExpression right = std::move(stack.back());
+            stack.pop_back();
+            NativeExpression left = std::move(stack.back());
+            stack.pop_back();
+            NativeExpression value;
+            if (left.isConstant && right.isConstant) {
+                jdouble folded = 0.0;
+                if (!foldBinary(opcode, left.constant, right.constant, folded)) return false;
+                value.isConstant = true;
+                value.constant = folded;
+            } else {
+                value.instructions.reserve(left.instructions.size() + right.instructions.size() + 2);
+                if (left.isConstant) value.instructions.push_back({0, 0, left.constant});
+                else value.instructions.insert(value.instructions.end(),
+                    left.instructions.begin(), left.instructions.end());
+                if (right.isConstant) value.instructions.push_back({0, 0, right.constant});
+                else value.instructions.insert(value.instructions.end(),
+                    right.instructions.begin(), right.instructions.end());
+                value.instructions.push_back({opcode, 0, 0.0});
+            }
+            stack.push_back(std::move(value));
+            continue;
+        }
+        return false;
+    }
+    if (stack.size() != 1) return false;
+    const NativeExpression& result = stack.back();
+    optimizedOpcodes.clear();
+    optimizedOperands.clear();
+    optimizedConstants.clear();
+    auto emitConstant = [&](jdouble value) -> bool {
+        if (optimizedConstants.size() > 4095u) return false;
+        const jint constantIndex = static_cast<jint>(optimizedConstants.size());
+        optimizedConstants.push_back(value);
+        optimizedOpcodes.push_back(0);
+        optimizedOperands.push_back(constantIndex);
+        return true;
+    };
+    if (result.isConstant) {
+        if (!emitConstant(result.constant)) return false;
+    } else {
+        for (const NativeInstruction& instruction : result.instructions) {
+            if (instruction.opcode == 0) {
+                if (!emitConstant(instruction.constant)) return false;
+            } else {
+                optimizedOpcodes.push_back(instruction.opcode);
+                optimizedOperands.push_back(instruction.operand);
+            }
+        }
+    }
+    return !optimizedOpcodes.empty() && optimizedOpcodes.size() == optimizedOperands.size();
+}
+
 std::shared_ptr<CompiledCode> compileProgram(
     const std::vector<jint>& opcodes,
     const std::vector<jint>& operands,
@@ -94,12 +239,20 @@ std::shared_ptr<CompiledCode> compileProgram(
     jint stackCapacity) {
     if (opcodes.empty() || opcodes.size() != operands.size() ||
         stackCapacity < 1 || stackCapacity > 256) return nullptr;
+    std::vector<jint> optimizedOpcodes;
+    std::vector<jint> optimizedOperands;
+    std::vector<jdouble> optimizedConstants;
+    if (!optimizeNativeProgram(opcodes, operands, constants,
+            optimizedOpcodes, optimizedOperands, optimizedConstants)) return nullptr;
+    const std::vector<jint>& codeOpcodes = optimizedOpcodes;
+    const std::vector<jint>& codeOperands = optimizedOperands;
+    const std::vector<jdouble>& codeConstants = optimizedConstants;
     const unsigned savedRegisterOffset = static_cast<unsigned>(stackCapacity) * 8u;
     const unsigned frameBytes = (savedRegisterOffset + 24u + 15u) & ~15u;
     if (frameBytes > 4095u) return nullptr;
 
     std::vector<uint32_t> words;
-    words.reserve(opcodes.size() * 8u + 16u);
+    words.reserve(codeOpcodes.size() * 8u + 16u);
     words.push_back(subSp(frameBytes));
     words.push_back(strXSp(19, savedRegisterOffset));
     words.push_back(strXSp(20, savedRegisterOffset + 8u));
@@ -115,12 +268,12 @@ std::shared_ptr<CompiledCode> compileProgram(
         words.push_back(strD(reg, 31, slot));
     };
 
-    for (size_t i = 0; i < opcodes.size(); ++i) {
-        const int op = opcodes[i];
-        const int operand = operands[i];
+    for (size_t i = 0; i < codeOpcodes.size(); ++i) {
+        const int op = codeOpcodes[i];
+        const int operand = codeOperands[i];
         if (op == 0 || op == 21) {
             if (depth >= stackCapacity || operand < 0 || operand > 4095) return nullptr;
-            if (op == 0 && static_cast<size_t>(operand) >= constants.size()) return nullptr;
+            if (op == 0 && static_cast<size_t>(operand) >= codeConstants.size()) return nullptr;
             words.push_back(ldrD(0, op == 0 ? 19u : 20u, static_cast<unsigned>(operand)));
             storeSlot(static_cast<unsigned>(depth), 0);
             ++depth;
