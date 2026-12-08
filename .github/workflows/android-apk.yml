@@ -19,6 +19,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Free runner disk space
+        shell: bash
+        run: |
+          set -euxo pipefail
+          echo "Disk space before cleanup:"
+          df -h /
+          # Remove large preinstalled toolchains not needed by this Android build.
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/share/boost
+          sudo rm -rf /usr/share/swift
+          sudo rm -rf /usr/local/.ghcup
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          # Remove unused Android NDK versions; setup-android installs required SDK components below.
+          sudo rm -rf /usr/local/lib/android/sdk/ndk
+          # Clear package-manager and Docker caches that are not used by this job.
+          sudo apt-get clean
+          sudo docker image prune --all --force || true
+          echo "Disk space after cleanup:"
+          df -h /
+
       - name: Checkout
         uses: actions/checkout@v4
       - name: Set up JDK 17
