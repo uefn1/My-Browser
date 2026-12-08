@@ -31,6 +31,10 @@ if [[ ! -d "$DEPOT_TOOLS/.git" ]]; then
   git clone https://chromium.googlesource.com/chromium/tools/depot_tools.git "$DEPOT_TOOLS"
 fi
 export PATH="$DEPOT_TOOLS:$PATH"
+
+# First invocation bootstraps depot_tools' bundled Python metadata.
+# Do not disable updates until this bootstrap has completed.
+gclient --version
 export DEPOT_TOOLS_UPDATE=0
 
 if [[ ! -d "$CHECKOUT/.git" ]]; then
