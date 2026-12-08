@@ -98,7 +98,7 @@ class BrowserScriptEnginePowerTest {
                 "andValue(2, 7); andValue(2, 7); andValue(2, 7); " +
                 "document.body.textContent = andValue(2, 7);"
         ))
-        assertEquals("0.0", executeIntoBody(
+        assertEquals("7.0", executeIntoBody(
             "function orValue(a, b) { return a || b; } " +
                 "orValue(0, 7); orValue(0, 7); orValue(0, 7); " +
                 "document.body.textContent = orValue(0, 7);"
