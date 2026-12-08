@@ -45,6 +45,13 @@ uint32_t fnegD(unsigned rd, unsigned rn) {
 uint32_t fcmpD(unsigned rn, unsigned rm) {
     return 0x1E602000u | ((rm & 31u) << 16) | ((rn & 31u) << 5);
 }
+uint32_t fcmpDZero(unsigned rn) {
+    // FCMP Dn, #0.0; unordered is handled separately for JavaScript NaN falsiness.
+    return 0x1E602008u | ((rn & 31u) << 5);
+}
+uint32_t orrW(unsigned rd, unsigned rn, unsigned rm) {
+    return 0x2A000000u | ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
+}
 uint32_t csetW(unsigned rd, unsigned condition) {
     // CSET is CSINC Wd, WZR, WZR, invert(condition). ARM condition
     // codes are paired, so toggling bit 0 selects the inverse condition.
@@ -118,6 +125,15 @@ std::shared_ptr<CompiledCode> compileProgram(
                 words.push_back(0xD63F0200u); // BLR X16; result is returned in D0
             }
             --depth;
+        } else if (op == 18) {
+            if (depth < 1) return nullptr;
+            const unsigned value = static_cast<unsigned>(depth - 1);
+            // !Number is true for +0, -0 and NaN. FCMP sets VS for unordered NaN.
+            words.push_back(fcmpDZero(value));
+            words.push_back(csetW(9, 0));  // EQ: either signed zero
+            words.push_back(csetW(10, 6)); // VS: unordered (NaN)
+            words.push_back(orrW(9, 9, 10));
+            words.push_back(ucvtfDFromW(value, 9));
         } else if (op >= 10 && op <= 17) {
             if (depth < 2 || i + 1 != opcodes.size()) return nullptr;
             const unsigned left = static_cast<unsigned>(depth - 2);
