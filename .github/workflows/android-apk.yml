@@ -35,6 +35,15 @@ jobs:
           test -d "$NDK_DIR"
           echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
           echo "Using Android NDK: $NDK_DIR"
+      # Reuse V8 source and Ninja outputs across runs.
+      - name: Cache V8 source and Android build outputs
+        uses: actions/cache@v4
+        with:
+          path: .v8-build
+          key: v8-android-arm64-${{ runner.os }}-${{ hashFiles('scripts/build-v8-android.sh') }}-${{ github.sha }}
+          restore-keys: |
+            v8-android-arm64-${{ runner.os }}-${{ hashFiles('scripts/build-v8-android.sh') }}-
+            v8-android-arm64-${{ runner.os }}-
       - name: Build official V8 source
         run: bash scripts/build-v8-android.sh
       - name: Verify V8 archives
@@ -51,6 +60,7 @@ jobs:
           path: app/src/main/cpp/v8/arm64-v8a/
           if-no-files-found: error
           retention-days: 2
+          compression-level: 0
 
   build:
     name: Test and package browser APK
@@ -87,10 +97,8 @@ jobs:
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
       - name: Verify independent browser implementation
         run: bash scripts/verify-independent-engine.sh
-      - name: Run JavaScript engine unit tests
-        run: gradle --no-daemon --parallel testDebugUnitTest
-      - name: Build debug and installable release APKs with Google V8
-        run: gradle --no-daemon --parallel assembleDebug assembleRelease
+      - name: Run tests and build debug/release APKs with Google V8
+        run: gradle --parallel testDebugUnitTest assembleDebug assembleRelease
       - name: Verify V8 is packaged in native library
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
