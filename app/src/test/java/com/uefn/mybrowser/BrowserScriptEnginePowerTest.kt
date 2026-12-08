@@ -92,6 +92,44 @@ class BrowserScriptEnginePowerTest {
     }
 
     @Test
+    fun nativeNumericLogicalOperatorsPreserveOperandValues() {
+        assertEquals("7.0", executeIntoBody(
+            "function andValue(a, b) { return a && b; } " +
+                "andValue(2, 7); andValue(2, 7); andValue(2, 7); " +
+                "document.body.textContent = andValue(2, 7);"
+        ))
+        assertEquals("0.0", executeIntoBody(
+            "function orValue(a, b) { return a || b; } " +
+                "orValue(0, 7); orValue(0, 7); orValue(0, 7); " +
+                "document.body.textContent = orValue(0, 7);"
+        ))
+        assertEquals("NaN", executeIntoBody(
+            "function nanAnd(a, b) { return a && b; } " +
+                "nanAnd(NaN, 7); nanAnd(NaN, 7); nanAnd(NaN, 7); " +
+                "document.body.textContent = nanAnd(NaN, 7);"
+        ))
+    }
+
+    @Test
+    fun nativeNumericComparisonsHandleOrderingAndNaN() {
+        assertEquals("true", executeIntoBody(
+            "function less(a, b) { return a < b; } " +
+                "less(2, 3); less(2, 3); less(2, 3); " +
+                "document.body.textContent = less(2, 3);"
+        ))
+        assertEquals("false", executeIntoBody(
+            "function lessEqualNaN(a, b) { return a <= b; } " +
+                "lessEqualNaN(NaN, 3); lessEqualNaN(NaN, 3); lessEqualNaN(NaN, 3); " +
+                "document.body.textContent = lessEqualNaN(NaN, 3);"
+        ))
+        assertEquals("true", executeIntoBody(
+            "function notEqualNaN(a, b) { return a !== b; } " +
+                "notEqualNaN(NaN, NaN); notEqualNaN(NaN, NaN); notEqualNaN(NaN, NaN); " +
+                "document.body.textContent = notEqualNaN(NaN, NaN);"
+        ))
+    }
+
+    @Test
     fun unaryMinusHasLowerPrecedenceThanExponentiation() {
         assertEquals("-4.0", evaluateIntoBody("-2 ** 2"))
     }

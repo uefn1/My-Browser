@@ -52,6 +52,16 @@ uint32_t csetW(unsigned rd, unsigned condition) {
     return 0x1A800400u | (31u << 16) | (inverseCondition << 12) |
            (31u << 5) | (rd & 31u);
 }
+uint32_t andW(unsigned rd, unsigned rn, unsigned rm) {
+    return 0x0A000000u | ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
+}
+uint32_t cmpWZero(unsigned rn) {
+    return 0x7100001Fu | ((rn & 31u) << 5);
+}
+uint32_t fcselD(unsigned rd, unsigned rn, unsigned rm, unsigned condition) {
+    return 0x1E600C00u | ((rm & 31u) << 16) | ((condition & 15u) << 12) |
+           ((rn & 31u) << 5) | (rd & 31u);
+}
 uint32_t ucvtfDFromW(unsigned rd, unsigned rn) {
     return 0x1E230000u | ((rn & 31u) << 5) | (rd & 31u);
 }
@@ -162,19 +172,32 @@ std::shared_ptr<CompiledCode> compileProgram(
             loadSlot(static_cast<unsigned>(depth - 2), 0);
             loadSlot(static_cast<unsigned>(depth - 1), 1);
             unsigned condition = 0;
-            bool reverse = false;
             switch (op) {
-                case 10: case 11: condition = 0; break;
-                case 12: case 13: condition = 1; break;
-                case 14: condition = 12; break;
-                case 15: condition = 12; reverse = true; break;
-                case 16: condition = 10; break;
-                case 17: condition = 10; reverse = true; break;
+                case 10: case 11: condition = 0; break;  // == and ===
+                case 12: case 13: condition = 1; break;  // != and !== (true for NaN)
+                case 14: condition = 12; break;          // >
+                case 15: condition = 4; break;           // <
+                case 16: condition = 10; break;          // >=
+                case 17: condition = 9; break;           // <=
                 default: return nullptr;
             }
-            words.push_back(fcmpD(reverse ? 1u : 0u, reverse ? 0u : 1u));
+            words.push_back(fcmpD(0, 1));
             words.push_back(csetW(9, condition));
             words.push_back(ucvtfDFromW(0, 9));
+            storeSlot(static_cast<unsigned>(depth - 2), 0);
+            --depth;
+        } else if (op == 19 || op == 20) {
+            // Numeric-only && and || preserve JavaScript's operand-returning
+            // semantics. This tier has no side-effecting subexpressions.
+            if (depth < 2) return nullptr;
+            loadSlot(static_cast<unsigned>(depth - 2), 0);
+            loadSlot(static_cast<unsigned>(depth - 1), 1);
+            words.push_back(fcmpDZero(0));
+            words.push_back(csetW(9, 1));  // NE: non-zero (NaN filtered by VC)
+            words.push_back(csetW(10, 7)); // VC: ordered, therefore not NaN
+            words.push_back(andW(9, 9, 10));
+            words.push_back(cmpWZero(9));
+            words.push_back(fcselD(0, op == 19 ? 1u : 0u, op == 19 ? 0u : 1u, 1));
             storeSlot(static_cast<unsigned>(depth - 2), 0);
             --depth;
         } else {
@@ -214,13 +237,14 @@ std::shared_ptr<CompiledCode> compileProgram(
 
 std::string makeKey(const std::vector<jint>& opcodes,
                     const std::vector<jint>& operands,
-                    const std::vector<jdouble>& constants) {
+                    const std::vector<jdouble>& constants, jint stackCapacity) {
     std::string key;
     auto append = [&key](const void* data, size_t size) {
         key.append(static_cast<const char*>(data), size);
     };
     const uint32_t opSize = static_cast<uint32_t>(opcodes.size());
     const uint32_t constSize = static_cast<uint32_t>(constants.size());
+    append(&stackCapacity, sizeof(stackCapacity));
     append(&opSize, sizeof(opSize));
     append(&constSize, sizeof(constSize));
     if (!opcodes.empty()) append(opcodes.data(), opcodes.size() * sizeof(jint));
@@ -234,7 +258,7 @@ std::shared_ptr<CompiledCode> getOrCompile(
     const std::vector<jint>& operands,
     const std::vector<jdouble>& constants, jint stackCapacity) {
 #if defined(__aarch64__)
-    const std::string key = makeKey(opcodes, operands, constants);
+    const std::string key = makeKey(opcodes, operands, constants, stackCapacity);
     std::lock_guard<std::mutex> lock(cacheMutex);
     auto found = codeCache.find(key);
     if (found != codeCache.end()) {

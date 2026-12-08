@@ -823,6 +823,10 @@ object BrowserScriptEngine {
                     opcodes[index] = instruction.opcode
                     if (instruction.opcode == 1 && index == 0) return null
                 }
+                19, 20 -> {
+                    // Numeric logical operators return one of their operands, not a Boolean.
+                    opcodes[index] = instruction.opcode
+                }
                 10, 11, 12, 13, 14, 15, 16, 17 -> {
                     // In the numeric-only tier, a comparison can feed later arithmetic:
                     // JavaScript converts its Boolean result to 0/1 for numeric operators.
