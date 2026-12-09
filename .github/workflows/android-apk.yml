@@ -1,4 +1,4 @@
-name: Build and Release Android APK
+name: Build and Release Android APK (Standalone V8)
 
 on:
   push:
@@ -10,86 +10,112 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-apk-${{ github.ref }}
+  group: android-v8-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Test and package Chromium WebView browser
+    name: Build standalone V8 and Android ARM64 APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 180
     steps:
       - name: Free runner disk space
         shell: bash
         run: |
           set -euxo pipefail
-          echo "Disk space before cleanup:"
           df -h /
-          # Remove large preinstalled toolchains not needed by this Android build.
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /usr/local/share/boost
-          sudo rm -rf /usr/share/swift
-          sudo rm -rf /usr/local/.ghcup
-          sudo rm -rf /opt/hostedtoolcache/CodeQL
-          # Remove unused Android NDK versions; setup-android installs required SDK components below.
-          sudo rm -rf /usr/local/lib/android/sdk/ndk
-          # Clear package-manager and Docker caches that are not used by this job.
+          sudo rm -rf /usr/share/dotnet /usr/local/share/boost /usr/share/swift
+          sudo rm -rf /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           sudo apt-get clean
           sudo docker image prune --all --force || true
-          echo "Disk space after cleanup:"
           df -h /
 
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build components
+        shell: bash
+        run: |
+          set -euxo pipefail
+          yes | sdkmanager --licenses
+          sdkmanager \
+            'platform-tools' \
+            'platforms;android-35' \
+            'build-tools;35.0.0' \
+            'ndk;27.2.12479018' \
+            'cmake;3.22.1'
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-      - name: Install Android platform
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-      - name: Verify Chromium WebView configuration
+
+      - name: Verify V8 build script and native bridge
+        shell: bash
         run: |
-          grep -q 'android.webkit.WebView' app/src/main/java/com/uefn/mybrowser/MainActivity.kt
-          grep -q 'WebView.setSafeBrowsingEnabled(true)' app/src/main/java/com/uefn/mybrowser/MainActivity.kt
-          ! grep -q 'externalNativeBuild' app/build.gradle
-          ! grep -q 'build-v8' .github/workflows/android-apk.yml
-      - name: Run tests and build APKs
+          set -euxo pipefail
+          test -x scripts/build-v8-android.sh || chmod +x scripts/build-v8-android.sh
+          test -s app/src/main/cpp/CMakeLists.txt
+          grep -q 'System.loadLibrary("browserjit")' app/src/main/java/com/uefn/mybrowser/V8Runtime.kt
+          grep -q "abiFilters 'arm64-v8a'" app/build.gradle
+          grep -q "path file('src/main/cpp/CMakeLists.txt')" app/build.gradle
+
+      - name: Build Google V8 for Android ARM64
+        shell: bash
+        env:
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_NDK_ROOT }}
+          V8_WORK_DIR: ${{ runner.temp }}/v8-build
+        run: |
+          set -euxo pipefail
+          bash scripts/build-v8-android.sh
+          test -s app/src/main/cpp/v8/arm64-v8a/libv8_monolith.a
+          test -s app/src/main/cpp/v8/arm64-v8a/libv8_libplatform.a
+          test -s app/src/main/cpp/v8/arm64-v8a/libv8_libbase.a
+          test -s app/src/main/assets/licenses/V8-LICENSE
+          test -s app/src/main/cpp/v8/arm64-v8a/V8_REVISION
+
+      - name: Run unit tests and assemble APKs
         run: gradle --no-daemon --parallel testDebugUnitTest assembleDebug assembleRelease
-      - name: Verify release APK
+
+      - name: Verify release APK and embedded V8
+        shell: bash
         run: |
+          set -euxo pipefail
           APK=app/build/outputs/apk/release/app-release.apk
           test -s "$APK"
-          unzip -l "$APK" | grep 'classes.dex'
+          unzip -l "$APK" | grep -q 'classes.dex'
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libbrowserjit.so'
+          unzip -l "$APK" | grep -q 'assets/licenses/V8-LICENSE'
+          unzip -p "$APK" lib/arm64-v8a/libbrowserjit.so > /tmp/libbrowserjit.so
+          file /tmp/libbrowserjit.so
           unzip -p "$APK" AndroidManifest.xml >/dev/null
-      - name: Upload debug APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MyBrowser-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MyBrowser-release-apk
+          name: MyBrowser-standalone-V8-arm64-release
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
+
       - name: Publish GitHub Release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: browser-v2.2.0-stable-build-${{ github.run_number }}
-          name: My Browser 2.2.0 Stable WebView (build ${{ github.run_number }})
+          tag_name: browser-v2.2.0-v8-build-${{ github.run_number }}
+          name: My Browser 2.2.0 · Standalone V8 ARM64 (build ${{ github.run_number }})
           prerelease: false
           generate_release_notes: true
           files: app/build/outputs/apk/release/app-release.apk
